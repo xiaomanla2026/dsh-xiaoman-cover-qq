@@ -377,7 +377,26 @@ export function apply(ctx: HostContext): void {
       .map((f) => join(dir, f));
   }
 
+  /** 用 ffprobe 量真实时长：学歌那边偶尔给 0，靠它就切不出段，整首发出去手机放不了 */
+  function probeDuration(file: string): Promise<number> {
+    const probe = (cfg.ffmpegPath || 'ffmpeg').replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1');
+    return new Promise<number>((resolve) => {
+      let err = '';
+      const p = spawn(probe, ['-hide_banner', '-i', file], { windowsHide: true });
+      p.stderr?.on('data', (d) => { err += String(d); if (err.length > 8000) err = err.slice(-8000); });
+      p.on('error', () => resolve(0));
+      p.on('exit', () => {
+        const m = err.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+        resolve(m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0);
+      });
+    });
+  }
+
   async function sendSong(ev: any, file: string, id: string, durationSec: number, title: string): Promise<void> {
+    if (!(durationSec > 0)) {
+      durationSec = await probeDuration(file);
+      if (durationSec > 0) log('时长没给，ffprobe 量到 ' + fmt(durationSec));
+    }
     if (cfg.sendAs === 'file') {
       await sendFile(ev, file, title);
       return;
