@@ -5,6 +5,22 @@
 import { OneBot } from './onebot';
 import { load, type QqSettings } from './config';
 import { plainText, parseCommand } from './commands';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+/** 每次加载都往 dataDir/boot.log 写一行：插件到底有没有被 DSH 载进来，一眼就能看出来。 */
+const bootDir = process.env.DSH_XIAOMAN_SING_QQ_HOME
+  ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'dsh-xiaoman-sing-qq');
+const bootFile = join(bootDir, 'boot.log');
+function boot(msg: string): void {
+  try {
+    mkdirSync(bootDir, { recursive: true });
+    appendFileSync(bootFile, new Date().toISOString() + ' ' + msg + '\n');
+  } catch {
+    /* 写不进去就算了，不影响点歌 */
+  }
+}
 
 export const name = 'dsh-xiaoman-sing-qq';
 
@@ -36,6 +52,8 @@ export function apply(ctx: HostContext): void {
   const cooling = new Map<string, number>();
   const log = (s: string) => console.log('[dsh-xiaoman-sing-qq] ' + s);
   let bot: OneBot | null = null;
+
+  boot('apply: enable=' + cfg.enable + ' wsUrl=' + cfg.wsUrl + ' WebSocket=' + typeof WebSocket);
 
   const sing = (): SingService | null => {
     try {
@@ -184,6 +202,13 @@ export function apply(ctx: HostContext): void {
       log('设置里关着（enable=false），不连 QQ');
       return;
     }
+    if (typeof WebSocket !== 'function') {
+      const why = '这个 Node 里没有全局 WebSocket，连不上 NapCat（需要 Node 22 以上）';
+      log(why);
+      boot('start failed: ' + why);
+      return;
+    }
+    boot('start: 连 ' + cfg.wsUrl);
     const b = new OneBot(cfg.wsUrl, cfg.token, log);
     b.on((ev) => {
       void onEvent(ev);
