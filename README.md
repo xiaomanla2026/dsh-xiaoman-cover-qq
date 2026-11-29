@@ -24,7 +24,7 @@
 | --- | --- |
 | DSH | 装了这个插件跑在 DSH 里 |
 | [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) | 真正干活的那个。它的 INSTALL.md 里的模型、显卡、SVC 桥一个都不能少 |
-| NapCat（或任意 OneBot 11 实现） | 负责把 QQ 消息转成 WebSocket 事件 |
+| 任意 OneBot 11 实现（NapCat / Lagrange / LLOneBot / go-cqhttp） | 把 QQ 消息转成事件推过来；三种接法见第 2 步 |
 | QQ 小号 | 建议专门给机器人用，别拿主号 |
 
 ## 装
@@ -35,11 +35,13 @@
 
 没有这一步，本插件收到点歌也只能回你「唱歌插件没在跑」。
 
-### 2. 起 NapCat 并登录
+### 2. 让 QQ 端把事件推给本插件
 
-NapCat 是 QQ 协议端。下载运行后扫码登录，然后在它的配置里开一个 WebSocket **服务端**（不是客户端）。
+本插件不绑死 NapCat，任何**说 OneBot 11 协议**的 QQ 端都行（NapCat、Lagrange、LLOneBot、go-cqhttp 等）。三种接法任选一种，用 `mode` 切换：
 
-配置文件一般在 `napcat-data/config/onebot11.json`：
+**A. `mode: "ws-client"`（默认）——我们去连它**
+
+在对方的配置里开一个 WebSocket **服务端**。以 NapCat 的 `onebot11.json` 为例：
 
 ```json
 {
@@ -59,11 +61,27 @@ NapCat 是 QQ 协议端。下载运行后扫码登录，然后在它的配置里
 }
 ```
 
+本插件填 `"wsUrl": "ws://127.0.0.1:12551"`，`token` 用同一个。消息格式给 `array` 或 `string`（CQ 码）都能解析。
+
+**B. `mode: "ws-server"`——让它来连我们**
+
+有些 QQ 端只会主动连出去，或者不方便开远端监听。这时在它的配置里填本插件地址：
+
+```
+ws://<本插件所在机器>:12554/?access_token=<同一个 token>
+```
+
+本插件这边填 `"listenHost": "127.0.0.1"`、`"listenPort": 12554`、`"token": "<同一个>"`。它连上来之后，收事件和调 API（`get_login_info`、发语音）走同一条连接。
+
+**C. `mode: "http"`——它把事件 POST 过来**
+
+go-cqhttp 的 HTTP 上报那种。对方「上报地址」填 `http://<本插件所在机器>:12554/`；本插件回消息时反过来调它的 API，地址写在 `"apiUrl"`（go-cqhttp 默认 `http://127.0.0.1:3000`）。这个端口同时也能接 `ws-server`，互不冲突。
+
 要点：
 
-- `messagePostFormat` 必须是 `array`，本插件按消息段数组解析。
-- `token` 自己随便生成一串，本插件要用同一个。
-- 只监听 `127.0.0.1`，别开公网。
+- 三种都只监听 `127.0.0.1`，别开公网。
+- `token` 三种接法通用；对方没设就留空。
+- 想知道现在用哪种、连没连上、登的哪个号，私聊发「状态」。
 
 ### 3. 装本插件
 
@@ -96,8 +114,12 @@ npm run build
 ```json
 {
   "enable": true,
+  "mode": "ws-client",
   "wsUrl": "ws://127.0.0.1:12551",
-  "token": "和 NapCat 里那个一样",
+  "token": "对方配的那个 token，没有就留空",
+  "listenHost": "127.0.0.1",
+  "listenPort": 12554,
+  "apiUrl": "http://127.0.0.1:3000",
   "prefixes": ["唱", "点歌", "翻唱"],
   "allowGroups": [],
   "allowPrivate": true,
@@ -125,8 +147,12 @@ npm run build
 | 键 | 默认 | 意思 |
 | --- | --- | --- |
 | `enable` | `true` | 关掉就不连 QQ |
-| `wsUrl` | `ws://127.0.0.1:12551` | NapCat 的 WebSocket 地址，不是 DSH 的网址 |
-| `token` | `""` | NapCat 里配的 access token；没配就留空 |
+| `mode` | `ws-client` | `ws-client` 我们连对方 / `ws-server` 对方连我们 / `http` 对方 POST 事件过来 |
+| `wsUrl` | `ws://127.0.0.1:12551` | mode=ws-client 时对方的 WebSocket 地址，不是 DSH 的网址 |
+| `token` | `""` | 对方配的 access token；没配就留空。三种接法通用 |
+| `listenHost` | `127.0.0.1` | mode=ws-server / http 时本插件监听在哪，别写 0.0.0.0 |
+| `listenPort` | `12554` | 本插件监听的端口（那两种接法用得到） |
+| `apiUrl` | `http://127.0.0.1:3000` | mode=http 时回发消息调对方 API 的地址 |
 | `prefixes` | `["唱","点歌","翻唱"]` | 命中任意一个就当成点歌 |
 | `allowGroups` | `[]` | 只在这些群响应；空 = 所有群 |
 | `allowPrivate` | `true` | 私聊也能点 |

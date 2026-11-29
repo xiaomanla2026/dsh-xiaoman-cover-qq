@@ -2,7 +2,7 @@
  * 在 QQ 里点歌：收到「唱晴天」→ 搜出几个版本让人选 → 选好再学 → 学完切成短语音发回。
  * QQ 这一层只管搬运；分离、换声、修音全在 dsh-xiaoman-sing 里，两边靠进程内服务通信。
  */
-import { OneBot } from './onebot';
+import { createTransport, type Transport } from './transport';
 import { dataDir, load, type QqSettings } from './config';
 import { plainText, parseCommand } from './commands';
 import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -142,9 +142,9 @@ export function apply(ctx: HostContext): void {
   const cooling = new Map<string, number>();
   const pending = new Map<string, Pending>();
   const log = (s: string) => console.log('[dsh-xiaoman-sing-qq] ' + s);
-  let bot: OneBot | null = null;
+  let bot: Transport | null = null;
 
-  boot('apply: enable=' + cfg.enable + ' wsUrl=' + cfg.wsUrl + ' WebSocket=' + typeof WebSocket + ' ffmpeg=' + (cfg.ffmpegPath || '(PATH)'));
+  boot('apply: enable=' + cfg.enable + ' mode=' + cfg.mode + ' wsUrl=' + cfg.wsUrl + ' listen=' + cfg.listenHost + ':' + cfg.listenPort + ' WebSocket=' + typeof WebSocket + ' ffmpeg=' + (cfg.ffmpegPath || '(PATH)'));
 
   /**
    * QQ 通道的三档状态：ws 没连上 / ws 连上了但账号没登录 / 账号真在线。
@@ -153,6 +153,8 @@ export function apply(ctx: HostContext): void {
    * 状态写进 <dataDir>/status.json，也能从 GET /api/dsh-xiaoman-sing-qq/status 直接看（token 不进响应）。
    */
   const state = {
+    mode: '' as string,
+    detail: '' as string,
     ws: false,
     online: false,
     selfId: '',
@@ -176,7 +178,11 @@ export function apply(ctx: HostContext): void {
 
   function hintOf(): string {
     if (!cfg.enable) return '设置里关着（enable=false），不连 QQ';
-    if (!state.ws) return '连不上 QQ：NapCat 没开，或者 wsUrl / token 不对';
+    if (!state.ws) {
+      if (cfg.mode === 'ws-server') return '还没有 QQ 连进来：让对方填 ws://' + cfg.listenHost + ':' + cfg.listenPort + '/ 并带上同一个 token';
+      if (cfg.mode === 'http') return '还没收到 QQ 的事件：让对方把上报地址填 http://' + cfg.listenHost + ':' + cfg.listenPort + '/';
+      return '连不上 QQ：对方没开，或者 wsUrl / token 不对';
+    }
     if (!state.online) return 'NapCat 在跑、ws 也连着，但账号没登录——要重新扫码（NapCat 的 cache/qrcode.png）';
     return '';
   }
@@ -228,7 +234,7 @@ export function apply(ctx: HostContext): void {
     if (!state.online) return 'NapCat 连着，但账号没登录：' + (state.error || '要在 NapCat 重新扫码');
     const since = state.since ? '，已连 ' + Math.max(1, Math.round((Date.now() - state.since) / 60000)) + ' 分钟' : '';
     const last = state.lastEvent ? '，最近一次收到消息 ' + Math.max(0, Math.round((Date.now() - state.lastEvent) / 60000)) + ' 分钟前' : '';
-    return '在线：' + (state.nick || '未知') + '（' + state.selfId + '）' + since + last;
+    return '在线：' + (state.nick || '未知') + '（' + state.selfId + '）' + since + last + (state.mode ? '，接法 ' + state.mode : '');
   }
 
   const sing = (): SingService | null => {
@@ -540,20 +546,21 @@ export function apply(ctx: HostContext): void {
       log('设置里关着（enable=false），不连 QQ');
       return;
     }
-    if (typeof WebSocket !== 'function') {
-      const why = '这个 Node 里没有全局 WebSocket，连不上 NapCat（需要 Node 22 以上）';
+    if (cfg.mode === 'ws-client' && typeof WebSocket !== 'function') {
+      const why = '这个 Node 里没有全局 WebSocket，连不上对方的 WS（需要 Node 22 以上）';
       log(why);
       boot('start failed: ' + why);
       return;
     }
-    boot('start: 连 ' + cfg.wsUrl);
-    const b = new OneBot(cfg.wsUrl, cfg.token, log);
+    const b = createTransport(cfg, log);
+    mark({ mode: b.kind, detail: b.detail, ws: false, online: false, since: null });
     b.on((ev) => {
       state.lastEvent = Date.now();
       void onEvent(ev);
     });
     b.start();
     bot = b;
+    boot('start: mode=' + cfg.mode + ' ' + b.detail);
   }
 
   ctx.effect(() => {
@@ -590,5 +597,5 @@ export function apply(ctx: HostContext): void {
     });
   }, 'dsh-xiaoman-sing-qq: GET /status');
 
-  log('加载好了，QQ 通道 ' + cfg.wsUrl);
+  log('加载好了，QQ 通道 mode=' + cfg.mode + ' → ' + (cfg.mode === 'ws-server' ? 'ws://' + cfg.listenHost + ':' + cfg.listenPort + '/' : cfg.mode === 'http' ? 'http://' + cfg.listenHost + ':' + cfg.listenPort + '/' : cfg.wsUrl));
 }

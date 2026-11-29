@@ -1,6 +1,16 @@
-/** 把 OneBot 的 message 数组拼成纯文本：只要文字段，@ 和图片都不算 */
+/** CQ 码（messagePostFormat: "string" 的实现会用，比如 go-cqhttp 的纯文本模式）：整段扔掉 */
+const CQ = /\[CQ:[^\]]*\]/g;
+function unescapeCq(s: string): string {
+  return s
+    .replace(/&#91;/g, '[')
+    .replace(/&#93;/g, ']')
+    .replace(/&#44;/g, ',')
+    .replace(/&amp;/g, '&');
+}
+
+/** 把 OneBot 的 message 拼成纯文本：只要文字，@ 和图片都不算；消息段数组和 CQ 码字符串都认 */
 export function plainText(message: unknown): string {
-  if (typeof message === 'string') return message.trim();
+  if (typeof message === 'string') return unescapeCq(message.replace(CQ, '')).trim();
   if (!Array.isArray(message)) return '';
   return message
     .filter((seg: any) => seg?.type === 'text')

@@ -9,10 +9,18 @@ import { join } from 'node:path';
 export interface QqSettings {
   /** 关掉就不连 QQ */
   enable: boolean;
-  /** OneBot 11 的 WebSocket 地址（NapCat 的 ws 服务），不是 DSH 的网址 */
+  /** 怎么连对方的 QQ 插件：ws-client 我们连它 / ws-server 它连我们 / http 它把事件 POST 过来 */
+  mode: 'ws-client' | 'ws-server' | 'http';
+  /** mode=ws-client 用：OneBot 11 的 WebSocket 地址（NapCat 的 ws 服务），不是 DSH 的网址 */
   wsUrl: string;
-  /** NapCat 里配的 access token；没配就留空 */
+  /** 对方配的 access token；没配就留空。三种接法都用它 */
   token: string;
+  /** mode=ws-server / http 时我们监听在哪：只写 127.0.0.1，别开公网 */
+  listenHost: string;
+  /** 我们监听的端口：反向 WS 就让对方连 ws://127.0.0.1:<这个端口>/ */
+  listenPort: number;
+  /** mode=http 时回发消息用的 API 地址（go-cqhttp 默认 http://127.0.0.1:3000） */
+  apiUrl: string;
   /** 指令前缀，命中任意一个就当成点歌 */
   prefixes: string[];
   /** 只在这些群里响应；空 = 所有群 */
@@ -43,8 +51,12 @@ export interface QqSettings {
 
 export const DEFAULTS: QqSettings = {
   enable: true,
+  mode: 'ws-client',
   wsUrl: 'ws://127.0.0.1:12551',
   token: '',
+  listenHost: '127.0.0.1',
+  listenPort: 12554,
+  apiUrl: 'http://127.0.0.1:3000',
   prefixes: ['唱', '点歌', '翻唱'],
   allowGroups: [],
   allowPrivate: true,
@@ -76,10 +88,15 @@ const list = (v: unknown, d: string[]) =>
 
 export function normalize(raw: any): QqSettings {
   const sendAs = raw?.sendAs;
+  const mode = raw?.mode === 'ws-server' || raw?.mode === 'http' ? raw.mode : DEFAULTS.mode;
   return {
     enable: bool(raw?.enable, DEFAULTS.enable),
+    mode,
     wsUrl: str(raw?.wsUrl, DEFAULTS.wsUrl),
     token: typeof raw?.token === 'string' ? raw.token.trim() : DEFAULTS.token,
+    listenHost: str(raw?.listenHost, DEFAULTS.listenHost),
+    listenPort: num(raw?.listenPort, DEFAULTS.listenPort, 1, 65535),
+    apiUrl: str(raw?.apiUrl, DEFAULTS.apiUrl),
     prefixes: list(raw?.prefixes, DEFAULTS.prefixes).map((p) => p.slice(0, 8)),
     allowGroups: list(raw?.allowGroups, DEFAULTS.allowGroups),
     allowPrivate: bool(raw?.allowPrivate, DEFAULTS.allowPrivate),

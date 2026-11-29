@@ -99,8 +99,12 @@ New-Item -ItemType Junction `
 ```json
 {
   "enable": true,
+  "mode": "ws-client",
   "wsUrl": "ws://127.0.0.1:12551",
-  "token": "和 NapCat 里那个一样",
+  "token": "对方配的那个 token，没有就留空",
+  "listenHost": "127.0.0.1",
+  "listenPort": 12554,
+  "apiUrl": "http://127.0.0.1:3000",
   "prefixes": ["唱", "点歌", "翻唱"],
   "allowGroups": [],
   "allowPrivate": true,
