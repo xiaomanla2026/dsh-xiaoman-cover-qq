@@ -5,7 +5,7 @@
 import { OneBot } from './onebot';
 import { dataDir, load, type QqSettings } from './config';
 import { plainText, parseCommand } from './commands';
-import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -24,6 +24,8 @@ function boot(msg: string): void {
 }
 
 export const name = 'dsh-xiaoman-sing-qq';
+/** 要一条自己的 HTTP 路由，让 QQ 到底在不在线能被浏览器直接看到 */
+export const inject = ['connection'];
 
 interface VideoHit { bvid?: string; title?: string; author?: string; duration?: number }
 interface Job { id: string; title: string; state: string; reason?: string; progress?: number }
@@ -38,9 +40,17 @@ interface SingService {
   songFile(id: string): Promise<string | null>;
 }
 
+interface Route {
+  path: string;
+  methods: string[];
+  requestBody: 'buffered';
+  fetch: (request: Request) => Response | Promise<Response>;
+}
+
 interface HostContext {
   effect(fn: () => () => void, label?: string): unknown;
   get(name: string): unknown;
+  connection?: { fetch: { register(route: Route): () => void } };
 }
 
 /** 搜出多个版本后，在这个聊天里等对方回数字 */
@@ -135,6 +145,84 @@ export function apply(ctx: HostContext): void {
   let bot: OneBot | null = null;
 
   boot('apply: enable=' + cfg.enable + ' wsUrl=' + cfg.wsUrl + ' WebSocket=' + typeof WebSocket + ' ffmpeg=' + (cfg.ffmpegPath || '(PATH)'));
+
+  /**
+   * QQ 通道的三档状态：ws 没连上 / ws 连上了但账号没登录 / 账号真在线。
+   * 连上 ws 不等于能收消息——NapCat 在跑、QQ 账号掉线时 ws 照样通，光看连接会骗人，
+   * 所以每次都要问 NapCat 一句「你是谁」（get_login_info），回得上来才算真在线。
+   * 状态写进 <dataDir>/status.json，也能从 GET /api/dsh-xiaoman-sing-qq/status 直接看（token 不进响应）。
+   */
+  const state = {
+    ws: false,
+    online: false,
+    selfId: '',
+    nick: '',
+    since: null as number | null,
+    lastEvent: null as number | null,
+    checkedAt: null as number | null,
+    error: '',
+    hint: '',
+  };
+  const statusFile = join(dataDir, 'status.json');
+
+  function saveStatus(): void {
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(statusFile, JSON.stringify({ ...state, enable: cfg.enable, wsUrl: cfg.wsUrl }, null, 2) + '\n', 'utf8');
+    } catch {
+      /* 写不进去也不影响点歌 */
+    }
+  }
+
+  function hintOf(): string {
+    if (!cfg.enable) return '设置里关着（enable=false），不连 QQ';
+    if (!state.ws) return '连不上 QQ：NapCat 没开，或者 wsUrl / token 不对';
+    if (!state.online) return 'NapCat 在跑、ws 也连着，但账号没登录——要重新扫码（NapCat 的 cache/qrcode.png）';
+    return '';
+  }
+
+  /** 状态变了才写 boot.log，免得刷屏；status.json 每次都写，随时能看最新 */
+  function mark(patch: Record<string, unknown>): void {
+    const before = state.ws + '|' + state.online;
+    Object.assign(state, patch);
+    state.hint = hintOf();
+    saveStatus();
+    if (before !== state.ws + '|' + state.online) {
+      boot('status: ws=' + state.ws + ' online=' + state.online
+        + (state.selfId ? ' self=' + state.selfId : '')
+        + (state.error ? ' err=' + state.error.slice(0, 120) : ''));
+    }
+  }
+
+  /** 问 NapCat「你是谁」：回得上来才是真在线，超时或报错就是账号没登录 */
+  async function probe(): Promise<void> {
+    if (!bot || !bot.connected) {
+      if (state.ws || state.online) mark({ ws: false, online: false, since: null });
+      return;
+    }
+    if (!state.ws) mark({ ws: true, since: Date.now() });
+    try {
+      const info = await bot.call('get_login_info', {}, 8000);
+      mark({
+        online: true,
+        selfId: String(info?.user_id ?? bot.selfId ?? state.selfId),
+        nick: String(info?.nickname ?? state.nick ?? ''),
+        checkedAt: Date.now(),
+        error: '',
+      });
+    } catch (err) {
+      mark({ online: false, checkedAt: Date.now(), error: (err as Error).message, selfId: bot.selfId || state.selfId });
+    }
+  }
+
+  /** QQ 里问「状态」时回的一句话 */
+  function statusText(): string {
+    if (!state.ws) return state.hint || '连不上 QQ';
+    if (!state.online) return 'NapCat 连着，但账号没登录：' + (state.error || '要在 NapCat 重新扫码');
+    const since = state.since ? '，已连 ' + Math.max(1, Math.round((Date.now() - state.since) / 60000)) + ' 分钟' : '';
+    const last = state.lastEvent ? '，最近一次收到消息 ' + Math.max(0, Math.round((Date.now() - state.lastEvent) / 60000)) + ' 分钟前' : '';
+    return '在线：' + (state.nick || '未知') + '（' + state.selfId + '）' + since + last;
+  }
 
   const sing = (): SingService | null => {
     try {
@@ -408,6 +496,11 @@ export function apply(ctx: HostContext): void {
 
     const text = plainText(ev.message);
     const chat = group || 'p:' + user;
+    // 私聊问「状态」就把链路摊开：三档 + 账号 + 最近收消息的时间（群里不答，免得刷屏）
+    if (!group && /^(状态|在线|在线吗|在吗|qq状态|qq在线)$/i.test(text.trim().replace(/[\s。.!！?？~～]/g, ''))) {
+      await say(ev, statusText());
+      return;
+    }
     if (busy.has(chat)) {
       await say(ev, '还有一首在学，等它唱完');
       return;
@@ -449,6 +542,7 @@ export function apply(ctx: HostContext): void {
     boot('start: 连 ' + cfg.wsUrl);
     const b = new OneBot(cfg.wsUrl, cfg.token, log);
     b.on((ev) => {
+      state.lastEvent = Date.now();
       void onEvent(ev);
     });
     b.start();
@@ -462,6 +556,32 @@ export function apply(ctx: HostContext): void {
       bot = null;
     };
   }, 'dsh-xiaoman-sing-qq');
+
+  // 每隔半分钟问一次 NapCat 账号还在不在：掉线时 ws 不会断，只有主动问才知道
+  ctx.effect(() => {
+    const first = setTimeout(() => { void probe(); }, 1500);
+    const timer = setInterval(() => { void probe(); }, 30_000);
+    saveStatus();
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, 'dsh-xiaoman-sing-qq: keep the qq status fresh');
+
+  // 浏览器打开 http://127.0.0.1:<dsh>/api/dsh-xiaoman-sing-qq/status 就能看
+  ctx.effect(() => {
+    const conn = ctx.connection;
+    if (!conn) return () => {};
+    return conn.fetch.register({
+      path: '/api/dsh-xiaoman-sing-qq/status',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: () => new Response(
+        JSON.stringify({ ...state, enable: cfg.enable, wsUrl: cfg.wsUrl, at: new Date().toISOString() }, null, 2),
+        { headers: { 'content-type': 'application/json; charset=utf-8' } },
+      ),
+    });
+  }, 'dsh-xiaoman-sing-qq: GET /status');
 
   log('加载好了，QQ 通道 ' + cfg.wsUrl);
 }
