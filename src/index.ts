@@ -202,6 +202,13 @@ export function apply(ctx: HostContext): void {
     }
     if (!state.ws) mark({ ws: true, since: Date.now() });
     try {
+      // get_login_info 在账号掉线时仍会把上次登录的账号吐出来（NapCat 的缓存），光靠它必然假阳性；
+      // 真在线与否只有 get_status.online 说了算。
+      const st = await bot.call('get_status', {}, 8000);
+      if (st?.online !== true) {
+        mark({ online: false, checkedAt: Date.now(), error: '账号未登录（get_status.online=false），要扫码', selfId: bot.selfId || state.selfId });
+        return;
+      }
       const info = await bot.call('get_login_info', {}, 8000);
       mark({
         online: true,
