@@ -108,6 +108,7 @@ npm run build
   "candidateCount": 4,
   "pickTimeoutMin": 10,
   "ffmpegPath": "",
+  "localDirs": ["D:/songs_final", "D:/无损库"],
   "cooldownMin": 30,
   "atSender": true
 }
@@ -115,7 +116,7 @@ npm run build
 
 ### 5. 重启 DSH
 
-重启后群里发一句 `唱 晴天`。如果 B 站上同名版本不止一个，机器人会先把候选列出来让你回数字选，选好才开始学；只有唯一命中时才会直接开始。
+重启后群里发一句 `唱 晴天`。顺序是：已经学会的直接放 → `localDirs` 里找到本地音源就用它学 → 都没有才去 B 站搜。B 站上同名版本不止一个时，机器人会先把候选列出来让你回数字选，选好才开始学；只有唯一命中时才会直接开始。
 
 第一首会慢（要搜、要分离、要换声），日志里能看到进度。
 
@@ -136,6 +137,7 @@ npm run build
 | `candidateCount` | `4` | 搜到多个版本时最多列几个让人选 |
 | `pickTimeoutMin` | `10` | 列出版本后等你回数字的分钟数，过了就作废 |
 | `ffmpegPath` | `""` | 切片用的 ffmpeg；空 = 用 PATH 里的，Windows 建议写绝对路径 |
+| `localDirs` | `[]` | 本地音源目录（成品歌、无损库，最多往下翻两层）。点歌先在这里按文件名找，找到就直接学，音质比 B 站好；空 = 只在 B 站搜 |
 | `cooldownMin` | `30` | 同一首歌的冷却分钟 |
 | `atSender` | `true` | 回复时 @ 点歌的人 |
 

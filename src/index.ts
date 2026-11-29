@@ -5,9 +5,9 @@
 import { OneBot } from './onebot';
 import { dataDir, load, type QqSettings } from './config';
 import { plainText, parseCommand } from './commands';
-import { appendFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { spawn } from 'node:child_process';
 
 /** 每次加载都往 dataDir/boot.log 写一行：插件到底有没有被 DSH 载进来，一眼就能看出来。 */
@@ -53,6 +53,46 @@ function similar(query: string, title: string): boolean {
   if (q.length < 2) return true;
   for (let i = 0; i + 2 <= q.length; i++) if (t.includes(q.slice(i, i + 2))) return true;
   return false;
+}
+
+const flat = (s: string) => s.replace(/\s/g, '').toLowerCase();
+const AUDIO = /\.(flac|wav|mp3|m4a|ogg|aac|ape)$/i;
+
+/** 在本地曲库里找这首歌的音源：文件名像歌名就算，最多往下翻两层专辑文件夹；找不到返回 null */
+function localAudio(dirs: string[], want: string, depth = 0): string | null {
+  const q = flat(want);
+  if (!q || !dirs.length) return null;
+  const found: string[] = [];
+  for (const dir of dirs) {
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue;                       // 目录不在就算了，点歌照常走 B 站
+    }
+    for (const name of names) {
+      const p = join(dir, name);
+      let isDir = false;
+      try {
+        isDir = statSync(p).isDirectory();
+      } catch {
+        continue;
+      }
+      if (isDir) {
+        if (depth < 2) {
+          const sub = localAudio([p], want, depth + 1);
+          if (sub) found.push(sub);
+        }
+        continue;
+      }
+      if (!AUDIO.test(name)) continue;
+      const stem = flat(name.replace(/\.[^.]+$/, ''));
+      if (stem === q || stem.includes(q) || q.includes(stem)) found.push(p);
+    }
+  }
+  if (!found.length) return null;
+  found.sort((a, b) => basename(a).length - basename(b).length);   // 名字最短的最像纯歌名
+  return found[0];
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -252,6 +292,28 @@ export function apply(ctx: HostContext): void {
       await say(ev, '唱歌插件没在跑，先在 DSH 里打开「小满的歌」');
       return;
     }
+    // 1) 已经会唱的直接放，不用再学一遍
+    const want = flat(q);
+    const known = (await svc.songs().catch(() => [] as SongSummary[])).find((s) => {
+      const t = flat(s.title);
+      return !!t && !!want && (t === want || t.includes(want) || want.includes(t));
+    });
+    if (known) {
+      const file = await svc.songFile(String(known.id));
+      if (file) {
+        await say(ev, '这首我会，直接唱《' + known.title + '》');
+        await sendSong(ev, file, String(known.id), Number(known.durationSec ?? 0), known.title);
+        cooling.set(q, Date.now());
+        return;
+      }
+    }
+    // 2) 本地无损库 / 成品优先：音质比 B 站好，也省一次搜
+    const local = localAudio(cfg.localDirs, q);
+    if (local) {
+      await learnFrom(ev, q, { file: local, title: q }, q + '（本地音源）',
+        '本地有音源：' + basename(local) + '，用它学');
+      return;
+    }
     let hits: VideoHit[] | null;
     try {
       hits = await svc.search(q);
@@ -285,16 +347,22 @@ export function apply(ctx: HostContext): void {
   }
 
   async function learnAndSend(ev: any, q: string, hit: VideoHit): Promise<void> {
+    const title = String(hit.title ?? q);
+    await learnFrom(ev, q, { bvid: hit.bvid, title, artist: hit.author ?? '' }, title,
+      '好，学这个：《' + title + '》，大概三分钟');
+  }
+
+  /** bvid 和本地文件共用这一条路：开始学、等、发回来 */
+  async function learnFrom(ev: any, q: string, req: Record<string, unknown>, label: string, note: string): Promise<void> {
     const svc = sing();
     if (!svc) {
       await say(ev, '唱歌插件没在跑，先在 DSH 里打开「小满的歌」');
       return;
     }
-    const title = String(hit.title ?? q);
-    await say(ev, '好，学这个：《' + title + '》，大概三分钟');
+    await say(ev, note);
     let job: Job;
     try {
-      job = await svc.learn({ bvid: hit.bvid, title, artist: hit.author ?? '', autoplay: false });
+      job = await svc.learn({ ...req, autoplay: false });
     } catch (err) {
       await say(ev, '开始学歌失败：' + (err as Error).message);
       return;
@@ -315,7 +383,7 @@ export function apply(ctx: HostContext): void {
     }
     const songs = await svc.songs().catch(() => [] as SongSummary[]);
     const song = songs.find((s) => String(s.id) === String(done.id));
-    await sendSong(ev, file, String(done.id), Number(song?.durationSec ?? 0), String(done.title ?? title));
+    await sendSong(ev, file, String(done.id), Number(song?.durationSec ?? 0), String(done.title ?? label));
     cooling.set(q, Date.now());
   }
 

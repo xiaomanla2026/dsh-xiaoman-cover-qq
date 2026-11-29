@@ -37,6 +37,8 @@ export interface QqSettings {
   atSender: boolean;
   /** ffmpeg 路径；空 = 用 PATH 里的 ffmpeg */
   ffmpegPath: string;
+  /** 本地音源目录（成品歌、无损库）：点歌先在这里找，找不到再上 B 站搜；空 = 不找本地 */
+  localDirs: string[];
 }
 
 export const DEFAULTS: QqSettings = {
@@ -55,6 +57,7 @@ export const DEFAULTS: QqSettings = {
   cooldownMin: 30,
   atSender: true,
   ffmpegPath: '',
+  localDirs: [],
 };
 
 export const dataDir =
@@ -89,6 +92,7 @@ export function normalize(raw: any): QqSettings {
     cooldownMin: num(raw?.cooldownMin, DEFAULTS.cooldownMin, 0, 720),
     atSender: bool(raw?.atSender, DEFAULTS.atSender),
     ffmpegPath: typeof raw?.ffmpegPath === 'string' ? raw.ffmpegPath.trim() : DEFAULTS.ffmpegPath,
+    localDirs: list(raw?.localDirs, DEFAULTS.localDirs),
   };
 }
 
