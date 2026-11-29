@@ -1,0 +1,4 @@
+# 在 QQ 里点歌：依赖 dsh-xiaoman-sing 在本机学唱。
+- insert:
+    - id: dsh-xiaoman-sing-qq
+      name: dsh-xiaoman-sing-qq

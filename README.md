@@ -1,0 +1,140 @@
+# dsh-xiaoman-sing-qq
+
+> 在 QQ 里点歌，在自己的电脑上唱，唱完把成品发回群里。
+
+这是 [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) 的 QQ 层。分离、换声、修音全在主插件里跑；这边只负责收消息、调学歌、把音频发回去。
+
+## 它怎么工作
+
+```
+群里有人发「唱 晴天」
+        ↓
+本插件收到 → 调 dsh-xiaoman-sing 搜 B 站 → 挑第一个结果学（约 3 分钟）
+        ↓
+主插件：六轨分离 → 拆主唱 → 去混响 → 换声 → 修音 → 定调
+        ↓
+学完 → 本插件把 mix.mp3 发回那个群（@ 点歌的人）
+```
+
+同一群同一时间只学一首；同一首歌 30 分钟内不会被重复点。
+
+## 前提
+
+| 需要什么 | 说明 |
+| --- | --- |
+| DSH | 装了这个插件跑在 DSH 里 |
+| [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) | 真正干活的那个。它的 INSTALL.md 里的模型、显卡、SVC 桥一个都不能少 |
+| NapCat（或任意 OneBot 11 实现） | 负责把 QQ 消息转成 WebSocket 事件 |
+| QQ 小号 | 建议专门给机器人用，别拿主号 |
+
+## 装
+
+### 1. 先把唱歌那一套装好
+
+严格按 [dsh-xiaoman-sing 的 INSTALL.md](https://github.com/xiaomanla2026/dsh-xiaoman-sing/blob/main/INSTALL.md) 走完，直到在 DSH 侧栏「小满的歌」里能正常学一首歌。
+
+没有这一步，本插件收到点歌也只能回你「唱歌插件没在跑」。
+
+### 2. 起 NapCat 并登录
+
+NapCat 是 QQ 协议端。下载运行后扫码登录，然后在它的配置里开一个 WebSocket **服务端**（不是客户端）。
+
+配置文件一般在 `napcat-data/config/onebot11.json`：
+
+```json
+{
+  "network": {
+    "websocketServers": [
+      {
+        "name": "dsh-sing",
+        "enable": true,
+        "host": "127.0.0.1",
+        "port": 12551,
+        "messagePostFormat": "array",
+        "token": "换成你自己的随机串",
+        "heartInterval": 30000
+      }
+    ]
+  }
+}
+```
+
+要点：
+
+- `messagePostFormat` 必须是 `array`，本插件按消息段数组解析。
+- `token` 自己随便生成一串，本插件要用同一个。
+- 只监听 `127.0.0.1`，别开公网。
+
+### 3. 装本插件
+
+```bash
+git clone https://github.com/xiaomanla2026/dsh-xiaoman-sing-qq.git D:/dsh-xiaoman-sing-qq
+cd D:/dsh-xiaoman-sing-qq
+npm install
+npm run build
+```
+
+然后在 DSH profile 的 `package.json` 里两处加上它：
+
+```json
+{
+  "dependencies": {
+    "dsh-xiaoman-sing-qq": "link:D:/dsh-xiaoman-sing-qq"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["dsh-xiaoman-sing-qq"]
+    }
+  }
+}
+```
+
+### 4. 写设置
+
+`~/.dsh/dsh-xiaoman-sing-qq/settings.json`：
+
+```json
+{
+  "enable": true,
+  "wsUrl": "ws://127.0.0.1:12551",
+  "token": "和 NapCat 里那个一样",
+  "prefixes": ["唱", "点歌", "翻唱"],
+  "allowGroups": [],
+  "allowPrivate": true,
+  "sendAs": "auto",
+  "maxRecordSec": 55,
+  "cooldownMin": 30,
+  "atSender": true
+}
+```
+
+### 5. 重启 DSH
+
+重启后群里发一句 `唱 晴天`。第一首会慢（要搜、要分离、要换声），日志里能看到进度。
+
+## 设置项
+
+| 键 | 默认 | 意思 |
+| --- | --- | --- |
+| `enable` | `true` | 关掉就不连 QQ |
+| `wsUrl` | `ws://127.0.0.1:12551` | NapCat 的 WebSocket 地址，不是 DSH 的网址 |
+| `token` | `""` | NapCat 里配的 access token；没配就留空 |
+| `prefixes` | `["唱","点歌","翻唱"]` | 命中任意一个就当成点歌 |
+| `allowGroups` | `[]` | 只在这些群响应；空 = 所有群 |
+| `allowPrivate` | `true` | 私聊也能点 |
+| `sendAs` | `auto` | `auto` 短的发语音、长的发文件；`record` 都发语音；`file` 都发文件 |
+| `maxRecordSec` | `55` | 超过这个秒数就发文件（QQ 语音上限约 60 秒） |
+| `cooldownMin` | `30` | 同一首歌的冷却分钟 |
+| `atSender` | `true` | 回复时 @ 点歌的人 |
+
+## 限制
+
+- 只支持 OneBot 11；go-cqhttp 已经停更，推荐 NapCat 或 Lagrange。
+- 学歌时长取决于主插件那套链路，AMD 卡约 3 分钟一首，N 卡更快。
+- 换声要 SVC 桥在跑；桥没起时主插件会降级成原声，成品照样能听。
+- 不支持合唱、不支持指定音源（想换音源就在群里说歌名，主插件按默认顺序找）。
+- 同一群并发会被挡：正在学一首时再点会回「还有一首在学」。
+
+## 许可
+
+MIT。主插件 fork 自 [luckui/dsh-singinglab](https://github.com/luckui/dsh-singinglab)。
