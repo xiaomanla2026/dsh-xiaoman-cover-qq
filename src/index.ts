@@ -1,13 +1,14 @@
 /**
- * 在 QQ 里点歌：收到「唱晴天」→ 调 dsh-xiaoman-sing 搜歌、学歌 → 学完把音频发回群。
+ * 在 QQ 里点歌：收到「唱晴天」→ 搜出几个版本让人选 → 选好再学 → 学完切成短语音发回。
  * QQ 这一层只管搬运；分离、换声、修音全在 dsh-xiaoman-sing 里，两边靠进程内服务通信。
  */
 import { OneBot } from './onebot';
-import { load, type QqSettings } from './config';
+import { dataDir, load, type QqSettings } from './config';
 import { plainText, parseCommand } from './commands';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
 
 /** 每次加载都往 dataDir/boot.log 写一行：插件到底有没有被 DSH 载进来，一眼就能看出来。 */
 const bootDir = process.env.DSH_XIAOMAN_SING_QQ_HOME
@@ -42,6 +43,9 @@ interface HostContext {
   get(name: string): unknown;
 }
 
+/** 搜出多个版本后，在这个聊天里等对方回数字 */
+interface Pending { hits: VideoHit[]; query: string; at: number }
+
 /** 标题里至少要有歌名里连续两个字，才算搜到的是同一首 */
 function similar(query: string, title: string): boolean {
   const q = query.replace(/\s/g, '');
@@ -55,14 +59,42 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const fileUri = (p: string) => 'file:///' + p.replace(/\\/g, '/');
 const badName = /[\\/:*?"<>|]/g;
 
+function fmt(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '?';
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+const CN: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+
+/** '2' / '第2个' / '第二个' → 2；'0' / '算了' → 0；不是选择返回 null */
+function pickIndex(text: string, count: number): number | null {
+  const t = text.replace(/\s/g, '').replace(/[。.!！?？~～]/g, '');
+  if (!t) return null;
+  if (t === '0' || t === '算了' || t === '都不' || t === '都不要' || t === '取消') return 0;
+  const m = /^(?:第)?([0-9]+)(?:个|首|条)?$/.exec(t);
+  if (m) {
+    const n = Number(m[1]);
+    return n >= 0 && n <= count ? n : null;
+  }
+  const m2 = /^(?:第)?([一二三四五六七八九十])(?:个|首|条)?$/.exec(t);
+  if (m2) {
+    const n = CN[m2[1]];
+    return n >= 1 && n <= count ? n : null;
+  }
+  return null;
+}
+
 export function apply(ctx: HostContext): void {
   const cfg: QqSettings = load();
   const busy = new Map<string, Promise<void>>();
   const cooling = new Map<string, number>();
+  const pending = new Map<string, Pending>();
   const log = (s: string) => console.log('[dsh-xiaoman-sing-qq] ' + s);
   let bot: OneBot | null = null;
 
-  boot('apply: enable=' + cfg.enable + ' wsUrl=' + cfg.wsUrl + ' WebSocket=' + typeof WebSocket);
+  boot('apply: enable=' + cfg.enable + ' wsUrl=' + cfg.wsUrl + ' WebSocket=' + typeof WebSocket + ' ffmpeg=' + (cfg.ffmpegPath || '(PATH)'));
 
   const sing = (): SingService | null => {
     try {
@@ -78,30 +110,118 @@ export function apply(ctx: HostContext): void {
     else await bot.sendPrivate(String(ev.user_id), message);
   }
 
-  async function say(ev: any, text: string): Promise<void> {
-    const at = cfg.atSender && ev.message_type === 'group'
+  function atSeg(ev: any): unknown[] {
+    return cfg.atSender && ev.message_type === 'group'
       ? [{ type: 'at', data: { qq: String(ev.user_id) } }]
       : [];
+  }
+
+  async function say(ev: any, text: string): Promise<void> {
     try {
-      await send(ev, [...at, { type: 'text', data: { text: ' ' + text } }]);
+      await send(ev, [...atSeg(ev), { type: 'text', data: { text: ' ' + text } }]);
     } catch (err) {
       log('回复失败：' + (err as Error).message);
     }
   }
 
-  async function sendSong(ev: any, file: string, durationSec: number, title: string): Promise<void> {
-    const mode = cfg.sendAs === 'auto' ? (durationSec > cfg.maxRecordSec ? 'file' : 'record') : cfg.sendAs;
-    const seg = mode === 'record'
-      ? { type: 'record', data: { file: fileUri(file) } }
-      : { type: 'file', data: { file: fileUri(file), name: String(title).replace(badName, '_').slice(0, 40) + '.mp3' } };
-    const at = cfg.atSender && ev.message_type === 'group'
-      ? [{ type: 'at', data: { qq: String(ev.user_id) } }]
-      : [];
+  async function sendFile(ev: any, file: string, title: string): Promise<void> {
+    const seg = { type: 'file', data: { file: fileUri(file), name: String(title).replace(badName, '_').slice(0, 40) + '.mp3' } };
     try {
-      await send(ev, [...at, seg]);
+      await send(ev, [...atSeg(ev), seg]);
     } catch (err) {
-      log('发音频失败：' + (err as Error).message);
+      log('发文件失败：' + (err as Error).message);
       await say(ev, '唱好了，但发不出去：' + (err as Error).message);
+    }
+  }
+
+  async function sendRecord(ev: any, file: string, withAt: boolean): Promise<void> {
+    const seg = { type: 'record', data: { file: fileUri(file) } };
+    await send(ev, [...(withAt ? atSeg(ev) : []), seg]);
+  }
+
+  function run(cmd: string, args: string[], timeoutMs = 180_000): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const p = spawn(cmd, args, { windowsHide: true });
+      let err = '';
+      p.stderr?.on('data', (d) => {
+        err += String(d);
+        if (err.length > 8000) err = err.slice(-8000);
+      });
+      const timer = setTimeout(() => {
+        try { p.kill(); } catch { /* 已经退了 */ }
+        reject(new Error('ffmpeg 超时'));
+      }, timeoutMs);
+      p.on('error', (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      p.on('exit', (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve();
+        else reject(new Error('ffmpeg 退出码 ' + code + '：' + err.slice(-300)));
+      });
+    });
+  }
+
+  /** 按 maxRecordSec 切成若干 mp3，返回每段的绝对路径 */
+  async function splitAudio(file: string, dir: string, sec: number): Promise<string[]> {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* 没有就算了 */ }
+    mkdirSync(dir, { recursive: true });
+    const out = join(dir, 'part%03d.mp3');
+    const args = [
+      '-y', '-hide_banner', '-loglevel', 'error', '-i', file,
+      '-f', 'segment', '-segment_time', String(Math.max(10, Math.floor(sec))),
+      '-reset_timestamps', '1', '-c:a', 'libmp3lame', '-b:a', '96k', '-ar', '44100', '-ac', '2', out,
+    ];
+    await run(cfg.ffmpegPath || 'ffmpeg', args);
+    return readdirSync(dir)
+      .filter((f) => f.toLowerCase().endsWith('.mp3'))
+      .sort()
+      .map((f) => join(dir, f));
+  }
+
+  async function sendSong(ev: any, file: string, id: string, durationSec: number, title: string): Promise<void> {
+    if (cfg.sendAs === 'file') {
+      await sendFile(ev, file, title);
+      return;
+    }
+    const maySplit = cfg.sendAs === 'record' || cfg.splitRecord;
+    if (maySplit && durationSec > cfg.maxRecordSec) {
+      const dir = join(dataDir, 'tmp', 'split-' + id.replace(/[^a-zA-Z0-9_-]/g, '_'));
+      let parts: string[] = [];
+      try {
+        parts = await splitAudio(file, dir, cfg.maxRecordSec);
+      } catch (err) {
+        log('切片失败：' + (err as Error).message);
+      }
+      if (parts.length >= 2 && parts.length <= cfg.maxParts) {
+        await say(ev, '这首 ' + fmt(durationSec) + '，切成 ' + parts.length + ' 段语音发你');
+        for (let i = 0; i < parts.length; i++) {
+          try {
+            await sendRecord(ev, parts[i], i === 0);
+          } catch (err) {
+            log('第 ' + (i + 1) + ' 段发不出去：' + (err as Error).message);
+            break;
+          }
+          await sleep(700);
+        }
+        try { rmSync(dir, { recursive: true, force: true }); } catch { /* 清不掉也没事 */ }
+        return;
+      }
+      if (parts.length > cfg.maxParts) {
+        try { rmSync(dir, { recursive: true, force: true }); } catch { /* 同上 */ }
+        await say(ev, '这首歌要切 ' + parts.length + ' 段，太碎了，直接发整首文件');
+      }
+    }
+    if (durationSec > cfg.maxRecordSec) {
+      await sendFile(ev, file, title);
+      return;
+    }
+    try {
+      await sendRecord(ev, file, true);
+    } catch (err) {
+      log('发语音失败，改发文件：' + (err as Error).message);
+      await sendFile(ev, file, title);
     }
   }
 
@@ -111,29 +231,27 @@ export function apply(ctx: HostContext): void {
       await sleep(5000);
       try {
         const out = await svc.jobs();
-        const job = out.jobs.find((j) => String(j.id) === id);
-        if (job && (job.state === 'done' || job.state === 'failed')) return job;
-      } catch (err) {
-        log('查进度出错：' + (err as Error).message);
+        const job = out.jobs.find((j) => String(j.id) === String(id));
+        if (!job) return null;
+        if (job.state === 'done' || job.state === 'failed') return job;
+      } catch {
+        /* 查不到就再等一会儿 */
       }
     }
     return null;
   }
 
-  async function handle(ev: any, q: string): Promise<void> {
-    const svc = sing();
-    if (!svc) {
-      await say(ev, '唱歌插件没在跑，先把 dsh-xiaoman-sing 装上');
-      return;
-    }
-    await (svc.ready ?? Promise.resolve());
+  async function searchAndAsk(ev: any, chat: string, q: string): Promise<void> {
     const last = cooling.get(q) ?? 0;
     if (Date.now() - last < cfg.cooldownMin * 60_000) {
       await say(ev, '《' + q + '》刚唱过，等会儿再点');
       return;
     }
-
-    await say(ev, '收到《' + q + '》，我去学，大概三分钟');
+    const svc = sing();
+    if (!svc) {
+      await say(ev, '唱歌插件没在跑，先在 DSH 里打开「小满的歌」');
+      return;
+    }
     let hits: VideoHit[] | null;
     try {
       hits = await svc.search(q);
@@ -141,17 +259,39 @@ export function apply(ctx: HostContext): void {
       await say(ev, '搜歌出错了：' + (err as Error).message);
       return;
     }
-    if (!hits || !hits.length) {
-      await say(ev, '没搜到《' + q + '》，换个名字试试');
+    const all = hits ?? [];
+    const good = all.filter((h) => h.bvid && similar(q, String(h.title ?? '')));
+    if (!good.length) {
+      const first = all[0];
+      await say(ev, first
+        ? '没搜到《' + q + '》的靠谱版本，最像的是《' + String(first.title ?? '') + '》。要这首就回「唱 ' + String(first.title ?? q) + '」'
+        : '没搜到《' + q + '》，换个名字试试');
       return;
     }
+    if (good.length === 1) {
+      await learnAndSend(ev, q, good[0]);
+      return;
+    }
+    const list = good.slice(0, Math.min(cfg.candidateCount, good.length));
+    pending.set(chat, { hits: list, query: q, at: Date.now() });
+    const lines = ['《' + q + '》找到 ' + list.length + ' 个版本，回数字选一个：'];
+    list.forEach((h, i) => {
+      const dur = Number(h.duration ?? 0);
+      lines.push((i + 1) + '. ' + String(h.title ?? '') + '（' + String(h.author ?? '') + (dur ? ' · ' + fmt(dur) : '') + '）');
+    });
+    lines.push('0. 都不学');
+    await say(ev, lines.join('\n'));
+    log('列出 ' + list.length + ' 个版本等选择：' + q);
+  }
 
-    const hit = hits[0];
-    const title = String(hit.title ?? q);
-    if (!similar(q, title)) {
-      await say(ev, '没搜到《' + q + '》的靠谱版本，最像的是《' + title + '》。要这首就回「唱 ' + title + '」');
+  async function learnAndSend(ev: any, q: string, hit: VideoHit): Promise<void> {
+    const svc = sing();
+    if (!svc) {
+      await say(ev, '唱歌插件没在跑，先在 DSH 里打开「小满的歌」');
       return;
     }
+    const title = String(hit.title ?? q);
+    await say(ev, '好，学这个：《' + title + '》，大概三分钟');
     let job: Job;
     try {
       job = await svc.learn({ bvid: hit.bvid, title, artist: hit.author ?? '', autoplay: false });
@@ -159,8 +299,7 @@ export function apply(ctx: HostContext): void {
       await say(ev, '开始学歌失败：' + (err as Error).message);
       return;
     }
-
-    const done = await waitJob(svc, String(job.id), 15 * 60_000);
+    const done = await waitJob(svc, String(job.id), 20 * 60_000);
     if (!done) {
       await say(ev, '学歌超时了，可能卡在某一步，去看一眼学歌设置');
       return;
@@ -169,7 +308,6 @@ export function apply(ctx: HostContext): void {
       await say(ev, '这首没学成：' + (done.reason ?? '原因不明'));
       return;
     }
-
     const file = await svc.songFile(String(done.id));
     if (!file) {
       await say(ev, '学完了但找不到音频文件');
@@ -177,8 +315,15 @@ export function apply(ctx: HostContext): void {
     }
     const songs = await svc.songs().catch(() => [] as SongSummary[]);
     const song = songs.find((s) => String(s.id) === String(done.id));
-    await sendSong(ev, file, song?.durationSec ?? 0, String(done.title ?? title));
+    await sendSong(ev, file, String(done.id), Number(song?.durationSec ?? 0), String(done.title ?? title));
     cooling.set(q, Date.now());
+  }
+
+  function queue(chat: string, fn: () => Promise<void>): void {
+    const task = fn()
+      .catch((err) => log('点歌出错：' + (err as Error).message))
+      .finally(() => busy.delete(chat));
+    busy.set(chat, task);
   }
 
   async function onEvent(ev: any): Promise<void> {
@@ -193,19 +338,31 @@ export function apply(ctx: HostContext): void {
     }
     if (bot?.selfId && user === bot.selfId) return;
 
-    const q = parseCommand(plainText(ev.message), cfg.prefixes);
-    if (!q) return;
-
+    const text = plainText(ev.message);
     const chat = group || 'p:' + user;
     if (busy.has(chat)) {
       await say(ev, '还有一首在学，等它唱完');
       return;
     }
-    const task = handle(ev, q)
-      .catch((err) => log('点歌出错：' + (err as Error).message))
-      .finally(() => busy.delete(chat));
-    busy.set(chat, task);
-    await task;
+
+    const pick = pending.get(chat);
+    if (pick && Date.now() - pick.at < cfg.pickTimeoutMin * 60_000) {
+      const n = pickIndex(text, pick.hits.length);
+      if (n !== null) {
+        pending.delete(chat);
+        if (n === 0) {
+          await say(ev, '好，这次不学了');
+          return;
+        }
+        queue(chat, () => learnAndSend(ev, pick.query, pick.hits[n - 1]));
+        return;
+      }
+    }
+    if (pick) pending.delete(chat);
+
+    const q = parseCommand(text, cfg.prefixes);
+    if (!q) return;
+    queue(chat, () => searchAndAsk(ev, chat, q));
   }
 
   function start(): void {

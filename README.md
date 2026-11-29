@@ -102,7 +102,12 @@ npm run build
   "allowGroups": [],
   "allowPrivate": true,
   "sendAs": "auto",
-  "maxRecordSec": 55,
+  "maxRecordSec": 50,
+  "splitRecord": true,
+  "maxParts": 12,
+  "candidateCount": 4,
+  "pickTimeoutMin": 10,
+  "ffmpegPath": "",
   "cooldownMin": 30,
   "atSender": true
 }
@@ -110,7 +115,9 @@ npm run build
 
 ### 5. 重启 DSH
 
-重启后群里发一句 `唱 晴天`。第一首会慢（要搜、要分离、要换声），日志里能看到进度。
+重启后群里发一句 `唱 晴天`。如果 B 站上同名版本不止一个，机器人会先把候选列出来让你回数字选，选好才开始学；只有唯一命中时才会直接开始。
+
+第一首会慢（要搜、要分离、要换声），日志里能看到进度。
 
 ## 设置项
 
@@ -122,14 +129,20 @@ npm run build
 | `prefixes` | `["唱","点歌","翻唱"]` | 命中任意一个就当成点歌 |
 | `allowGroups` | `[]` | 只在这些群响应；空 = 所有群 |
 | `allowPrivate` | `true` | 私聊也能点 |
-| `sendAs` | `auto` | `auto` 短的发语音、长的发文件；`record` 都发语音；`file` 都发文件 |
-| `maxRecordSec` | `55` | 超过这个秒数就发文件（QQ 语音上限约 60 秒） |
+| `sendAs` | `auto` | `auto` 长的切段发语音、短的直接发语音；`record` 一律发语音；`file` 一律发文件 |
+| `maxRecordSec` | `50` | 每段语音最长多少秒（QQ 语音上限约 60 秒，超了会变成文件下载） |
+| `splitRecord` | `true` | 超过 `maxRecordSec` 时切成几段语音发 |
+| `maxParts` | `12` | 最多切几段；要切更多段就直接发整首文件 |
+| `candidateCount` | `4` | 搜到多个版本时最多列几个让人选 |
+| `pickTimeoutMin` | `10` | 列出版本后等你回数字的分钟数，过了就作废 |
+| `ffmpegPath` | `""` | 切片用的 ffmpeg；空 = 用 PATH 里的，Windows 建议写绝对路径 |
 | `cooldownMin` | `30` | 同一首歌的冷却分钟 |
 | `atSender` | `true` | 回复时 @ 点歌的人 |
 
 ## 限制
 
 - 只支持 OneBot 11；go-cqhttp 已经停更，推荐 NapCat 或 Lagrange。
+- 长歌切段要用 ffmpeg：装了并放进 PATH，或者把 `ffmpegPath` 写成绝对路径。没有 ffmpeg 时会退回「整首发文件」。
 - 学歌时长取决于主插件那套链路，AMD 卡约 3 分钟一首，N 卡更快。
 - 换声要 SVC 桥在跑；桥没起时主插件会降级成原声，成品照样能听。
 - 不支持合唱、不支持指定音源（想换音源就在群里说歌名，主插件按默认顺序找）。

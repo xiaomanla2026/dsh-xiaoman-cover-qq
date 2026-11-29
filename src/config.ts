@@ -1,6 +1,6 @@
 /**
  * 插件设置：存在 <DSH_HOME>/dsh-xiaoman-sing-qq/settings.json。
- * 这一版没有网页设置页，改这个 json 后重启 DSH 生效（README 里有示例）。
+ * 改完这个 json 要重启 DSH 生效（README 里有示例）。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,14 +19,24 @@ export interface QqSettings {
   allowGroups: string[];
   /** 私聊也能点 */
   allowPrivate: boolean;
-  /** auto = 短的发语音、长的发文件；record = 都发语音；file = 都发文件 */
+  /** auto = 短的直接发语音、长的切段发语音；record = 一律切段发语音；file = 一律发整首文件 */
   sendAs: 'auto' | 'record' | 'file';
-  /** 语音最长多少秒，超过就发文件（QQ 语音上限大约 60 秒） */
+  /** 单条语音最长多少秒（QQ 语音上限大约 60 秒） */
   maxRecordSec: number;
+  /** 超过 maxRecordSec 时切成多条语音，而不是压成一个文件 */
+  splitRecord: boolean;
+  /** 最多切几段，超过就改发整首文件，免得刷屏 */
+  maxParts: number;
+  /** 搜到几个版本以上就让人选 */
+  candidateCount: number;
+  /** 待选多久作废（分钟） */
+  pickTimeoutMin: number;
   /** 同一首歌的冷却分钟，防止一群人连着点同一首 */
   cooldownMin: number;
   /** 回复时 @ 点歌的人 */
   atSender: boolean;
+  /** ffmpeg 路径；空 = 用 PATH 里的 ffmpeg */
+  ffmpegPath: string;
 }
 
 export const DEFAULTS: QqSettings = {
@@ -37,9 +47,14 @@ export const DEFAULTS: QqSettings = {
   allowGroups: [],
   allowPrivate: true,
   sendAs: 'auto',
-  maxRecordSec: 55,
+  maxRecordSec: 50,
+  splitRecord: true,
+  maxParts: 12,
+  candidateCount: 4,
+  pickTimeoutMin: 10,
   cooldownMin: 30,
   atSender: true,
+  ffmpegPath: '',
 };
 
 export const dataDir =
@@ -51,12 +66,13 @@ const str = (v: unknown, d: string) => (typeof v === 'string' && v.trim() ? v.tr
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
 const num = (v: unknown, d: number, min: number, max: number) => {
   const n = typeof v === 'number' ? v : Number(v);
-  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : d;
 };
 const list = (v: unknown, d: string[]) =>
   Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : d;
 
 export function normalize(raw: any): QqSettings {
+  const sendAs = raw?.sendAs;
   return {
     enable: bool(raw?.enable, DEFAULTS.enable),
     wsUrl: str(raw?.wsUrl, DEFAULTS.wsUrl),
@@ -64,10 +80,15 @@ export function normalize(raw: any): QqSettings {
     prefixes: list(raw?.prefixes, DEFAULTS.prefixes).map((p) => p.slice(0, 8)),
     allowGroups: list(raw?.allowGroups, DEFAULTS.allowGroups),
     allowPrivate: bool(raw?.allowPrivate, DEFAULTS.allowPrivate),
-    sendAs: raw?.sendAs === 'record' || raw?.sendAs === 'file' ? raw.sendAs : DEFAULTS.sendAs,
-    maxRecordSec: num(raw?.maxRecordSec, DEFAULTS.maxRecordSec, 5, 60),
-    cooldownMin: num(raw?.cooldownMin, DEFAULTS.cooldownMin, 0, 1440),
+    sendAs: sendAs === 'record' || sendAs === 'file' ? sendAs : DEFAULTS.sendAs,
+    maxRecordSec: num(raw?.maxRecordSec, DEFAULTS.maxRecordSec, 10, 59),
+    splitRecord: bool(raw?.splitRecord, DEFAULTS.splitRecord),
+    maxParts: num(raw?.maxParts, DEFAULTS.maxParts, 2, 30),
+    candidateCount: num(raw?.candidateCount, DEFAULTS.candidateCount, 2, 8),
+    pickTimeoutMin: num(raw?.pickTimeoutMin, DEFAULTS.pickTimeoutMin, 1, 60),
+    cooldownMin: num(raw?.cooldownMin, DEFAULTS.cooldownMin, 0, 720),
     atSender: bool(raw?.atSender, DEFAULTS.atSender),
+    ffmpegPath: typeof raw?.ffmpegPath === 'string' ? raw.ffmpegPath.trim() : DEFAULTS.ffmpegPath,
   };
 }
 
@@ -75,7 +96,7 @@ export function load(): QqSettings {
   try {
     return normalize(JSON.parse(readFileSync(settingsFile, 'utf8')));
   } catch {
-    return { ...DEFAULTS, prefixes: [...DEFAULTS.prefixes], allowGroups: [] };
+    return { ...DEFAULTS };
   }
 }
 

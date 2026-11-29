@@ -105,7 +105,12 @@ New-Item -ItemType Junction `
   "allowGroups": [],
   "allowPrivate": true,
   "sendAs": "auto",
-  "maxRecordSec": 55,
+  "maxRecordSec": 50,
+  "splitRecord": true,
+  "maxParts": 12,
+  "candidateCount": 4,
+  "pickTimeoutMin": 10,
+  "ffmpegPath": "",
   "cooldownMin": 30,
   "atSender": true
 }
@@ -123,9 +128,10 @@ New-Item -ItemType Junction `
 
 预期依次发生：
 
-1. 机器人回「收到《晴天》，我去学，大概三分钟」。
-2. 主插件侧栏歌库里多出一首在学。
-3. 几分钟后机器人把音频发回来。
+1. 机器人先列出版本（有多个时）：「《晴天》找到 N 个版本，回数字选一个：… 0. 都不学」。只有一个命中就直接开始。
+2. 选好之后回：「好，学这个：《…》，大概三分钟」。
+3. 主插件侧栏歌库里多出一首在学。
+4. 几分钟后机器人把音频发回来；超过 `maxRecordSec` 的会切成几段语音，一段一段发。
 
 私聊通了再去群里试。
 
