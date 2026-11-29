@@ -2,7 +2,7 @@
  * 在 QQ 里点歌：收到「唱晴天」→ 搜出几个版本让人选 → 选好再学 → 学完切成短语音发回。
  * QQ 这一层只管搬运；分离、换声、修音全在 dsh-xiaoman-sing 里，两边靠进程内服务通信。
  */
-import { createTransport, type Transport } from './transport';
+import { createTransport, HostTransport, type Transport } from './transport';
 import { dataDir, load, type QqSettings } from './config';
 import { plainText, parseCommand } from './commands';
 import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -50,6 +50,7 @@ interface Route {
 interface HostContext {
   effect(fn: () => () => void, label?: string): unknown;
   get(name: string): unknown;
+  provide?(name: string, value: unknown): unknown;
   connection?: { fetch: { register(route: Route): () => void } };
 }
 
@@ -136,11 +137,66 @@ function pickIndex(text: string, count: number): number | null {
   return null;
 }
 
+/** 待选期间这句像不像在挑版本（不是随便闲聊）：「原唱吴青峰那版」「应该是2」「要这个」 */
+function looksPick(raw: string): boolean {
+  const t = raw.replace(/\s/g, '');
+  if (!t) return false;
+  if (/[0-9一二三四五六七八九十]/.test(t) && t.length <= 12) return true;
+  return /原唱|原版|纯享|无损|那版|这个|这首|第|应该|翻唱|选|哪个|要买|要林/.test(t);
+}
+
+/**
+ * 一句话挑候选：先认纯序号，再按作者/标题的词去命中。
+ * 「原唱 吴青峰 那版」→ 命中作者里有「吴青峰」的那条；命中不了返回 null，让调用方提示重选。
+ */
+function matchHit(text: string, hits: VideoHit[]): number | null {
+  const n = pickIndex(text, hits.length);
+  if (n !== null) return n;
+  const raw = text.replace(/\s/g, '').replace(/[。.!！?？~～]/g, '');
+  if (!raw) return null;
+  const wantOriginal = /原唱|原版|纯享|无损/.test(raw);
+  let best = -1;
+  let bestScore = 0;
+  hits.forEach((h, i) => {
+    const title = String(h.title ?? '').replace(/\s/g, '');
+    const author = String(h.author ?? '').replace(/\s/g, '');
+    let score = 0;
+    if (author.length >= 2 && raw.includes(author)) score += 6;
+    else {
+      for (let k = 0; k + 2 <= author.length; k++) {
+        const w = author.slice(k, k + 2);
+        if (/^[0-9\W]+$/.test(w)) continue;
+        if (raw.includes(w)) score += 2;
+      }
+    }
+    let titleHits = 0;
+    for (let k = 0; k + 2 <= title.length; k++) {
+      const w = title.slice(k, k + 2);
+      if (/^[0-9\W]+$/.test(w)) continue;
+      if (raw.includes(w)) titleHits += 1;
+    }
+    score += titleHits;
+    if (wantOriginal && /原唱|原版|纯享|无损/.test(title)) score += 2;
+    if (score > bestScore) { bestScore = score; best = i; }
+  });
+  if (best >= 0 && bestScore >= 3) return best + 1;
+  return null;
+}
+
 export function apply(ctx: HostContext): void {
   const cfg: QqSettings = load();
   const busy = new Map<string, Promise<void>>();
   const cooling = new Map<string, number>();
   const pending = new Map<string, Pending>();
+  // 把「这个聊天正在等选版本」暴露给宿主 QQ 插件：它据此决定这句话交给点歌还是当普通聊天
+  try {
+    ctx.provide?.('dsh-xiaoman-sing-qq', {
+      pending: (chat: string) => pending.has(chat),
+      busy: (chat: string) => busy.has(chat),
+    });
+  } catch {
+    /* 不支持 provide 的宿主就算了，点歌照常 */
+  }
   const log = (s: string) => console.log('[dsh-xiaoman-sing-qq] ' + s);
   let bot: Transport | null = null;
 
@@ -522,7 +578,7 @@ export function apply(ctx: HostContext): void {
 
     const pick = pending.get(chat);
     if (pick && Date.now() - pick.at < cfg.pickTimeoutMin * 60_000) {
-      const n = pickIndex(text, pick.hits.length);
+      const n = matchHit(text, pick.hits.length === 0 ? [] : pick.hits);
       if (n !== null) {
         pending.delete(chat);
         if (n === 0) {
@@ -530,6 +586,12 @@ export function apply(ctx: HostContext): void {
           return;
         }
         queue(chat, () => learnAndSend(ev, pick.query, pick.hits[n - 1]));
+        return;
+      }
+      // 还在挑版本：对不上候选就先问清楚，别把待选丢了、更别当成新歌名
+      if (looksPick(text) && !parseCommand(text, cfg.prefixes)) {
+        const names = pick.hits.map((h, i) => (i + 1) + '. ' + String(h.title ?? '') + '（' + String(h.author ?? '') + '）').join('\n');
+        await say(ev, '这 ' + pick.hits.length + ' 个里没有你说的那个。回数字选，或者回「唱 新歌名」重新点：\n' + names);
         return;
       }
     }
@@ -540,20 +602,9 @@ export function apply(ctx: HostContext): void {
     queue(chat, () => searchAndAsk(ev, chat, q));
   }
 
-  function start(): void {
-    bot?.stop();
-    bot = null;
-    if (!cfg.enable) {
-      log('设置里关着（enable=false），不连 QQ');
-      return;
-    }
-    if (cfg.mode === 'ws-client' && typeof WebSocket !== 'function') {
-      const why = '这个 Node 里没有全局 WebSocket，连不上对方的 WS（需要 Node 22 以上）';
-      log(why);
-      boot('start failed: ' + why);
-      return;
-    }
-    const b = createTransport(cfg, log);
+  let startTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function attach(b: Transport): void {
     mark({ mode: b.kind, detail: b.detail, ws: false, online: false, since: null });
     b.on((ev) => {
       state.lastEvent = Date.now();
@@ -561,12 +612,62 @@ export function apply(ctx: HostContext): void {
     });
     b.start();
     bot = b;
-    boot('start: mode=' + cfg.mode + ' ' + b.detail);
+    boot('start: mode=' + b.kind + ' ' + b.detail);
+  }
+
+  // 首选：宿主 QQ 插件（实现了 qq-host 服务的，比如本机的 dafeiyu-qq）。
+  // 我们只当桥 —— 不登录 QQ、不自己连 NapCat，一条连接就够。
+  function hostTransport(): HostTransport | null {
+    try {
+      const h: any = (ctx as any).get?.('qq-host');
+      return h && typeof h.onEvent === 'function' ? new HostTransport(h, log) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function start(): void {
+    bot?.stop();
+    bot = null;
+    if (startTimer) {
+      clearTimeout(startTimer);
+      startTimer = null;
+    }
+    if (!cfg.enable) {
+      log('设置里关着（enable=false），不连 QQ');
+      return;
+    }
+    const host = hostTransport();
+    if (host) {
+      attach(host);
+      return;
+    }
+    // 宿主可能比我们后加载：等两秒再看一眼，还是没有才按自己的设置直连
+    startTimer = setTimeout(() => {
+      startTimer = null;
+      const h = hostTransport();
+      if (h) {
+        attach(h);
+        return;
+      }
+      if (cfg.mode === 'ws-client' && typeof WebSocket !== 'function') {
+        const why = '这个 Node 里没有全局 WebSocket，连不上对方的 WS（需要 Node 22 以上）';
+        log(why);
+        boot('start failed: ' + why);
+        return;
+      }
+      attach(createTransport(cfg, log));
+    }, 2000);
+    (startTimer as any).unref?.();
   }
 
   ctx.effect(() => {
     start();
     return () => {
+      if (startTimer) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
       bot?.stop();
       bot = null;
     };

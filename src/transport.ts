@@ -547,6 +547,78 @@ export class HttpReport extends Base {
   }
 }
 
+/**
+ * 挂在宿主 QQ 插件上（宿主实现了 qq-host 服务：onEvent / sendPrivate / sendGroup / online）。
+ * 这是首选接法：我们不登录 QQ、不连 NapCat，消息由宿主转过来，发消息也借宿主的手。
+ */
+export class HostTransport implements Transport {
+  readonly kind = 'host';
+  private readonly handlers = new Set<(ev: Ev) => void>();
+  private off: (() => void) | null = null;
+
+  constructor(private readonly host: any, private readonly log: (s: string) => void) {}
+
+  get selfId(): string {
+    return String(this.host?.selfId ?? '');
+  }
+
+  get connected(): boolean {
+    return Boolean(this.host?.online);
+  }
+
+  get detail(): string {
+    const who = this.host?.nick || this.host?.selfId;
+    return '挂在宿主 QQ 插件上' + (who ? '（' + who + '）' : '（宿主还没登录）');
+  }
+
+  on(fn: (ev: Ev) => void): void {
+    this.handlers.add(fn);
+  }
+
+  start(): void {
+    if (this.off) return;
+    const sub = this.host?.onEvent;
+    if (typeof sub !== 'function') {
+      this.log('宿主没提供 onEvent，收不到消息');
+      return;
+    }
+    const off = sub.call(this.host, (ev: Ev) => {
+      for (const fn of this.handlers) {
+        try {
+          fn(ev);
+        } catch (e) {
+          this.log('事件处理出错：' + (e instanceof Error ? e.message : String(e)));
+        }
+      }
+    });
+    this.off = typeof off === 'function' ? off : () => {};
+    this.log('接上宿主 QQ 插件了，不再自己连 NapCat');
+  }
+
+  stop(): void {
+    this.off?.();
+    this.off = null;
+  }
+
+  async call(action: string, params: Record<string, unknown> = {}): Promise<any> {
+    const h = this.host;
+    if (!h) throw new Error('宿主 QQ 插件不见了');
+    if (action === 'send_private_msg') return h.sendPrivate(params.user_id, params.message);
+    if (action === 'send_group_msg') return h.sendGroup(params.group_id, params.message);
+    if (action === 'get_login_info') return { user_id: Number(h.selfId || 0), nickname: h.nick || '' };
+    if (action === 'get_status') return { online: Boolean(h.online), good: Boolean(h.online) };
+    throw new Error('宿主 QQ 插件不支持 ' + action);
+  }
+
+  sendGroup(groupId: string, message: unknown[]): Promise<any> {
+    return this.call('send_group_msg', { group_id: Number(groupId), message });
+  }
+
+  sendPrivate(userId: string, message: unknown[]): Promise<any> {
+    return this.call('send_private_msg', { user_id: Number(userId), message });
+  }
+}
+
 export interface TransportConfig {
   mode: 'ws-client' | 'ws-server' | 'http';
   wsUrl: string;
