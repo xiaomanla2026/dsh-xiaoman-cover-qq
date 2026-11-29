@@ -42,6 +42,15 @@ interface HostContext {
   get(name: string): unknown;
 }
 
+/** 标题里至少要有歌名里连续两个字，才算搜到的是同一首 */
+function similar(query: string, title: string): boolean {
+  const q = query.replace(/\s/g, '');
+  const t = title.replace(/\s/g, '');
+  if (q.length < 2) return true;
+  for (let i = 0; i + 2 <= q.length; i++) if (t.includes(q.slice(i, i + 2))) return true;
+  return false;
+}
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const fileUri = (p: string) => 'file:///' + p.replace(/\\/g, '/');
 const badName = /[\\/:*?"<>|]/g;
@@ -139,6 +148,10 @@ export function apply(ctx: HostContext): void {
 
     const hit = hits[0];
     const title = String(hit.title ?? q);
+    if (!similar(q, title)) {
+      await say(ev, '没搜到《' + q + '》的靠谱版本，最像的是《' + title + '》。要这首就回「唱 ' + title + '」');
+      return;
+    }
     let job: Job;
     try {
       job = await svc.learn({ bvid: hit.bvid, title, artist: hit.author ?? '', autoplay: false });
