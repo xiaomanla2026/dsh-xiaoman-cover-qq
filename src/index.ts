@@ -509,8 +509,9 @@ export function apply(ctx: HostContext): void {
 
     const text = plainText(ev.message);
     const chat = group || 'p:' + user;
-    // 私聊问「状态」就把链路摊开：三档 + 账号 + 最近收消息的时间（群里不答，免得刷屏）
-    if (!group && /^(状态|在线|在线吗|在吗|qq状态|qq在线)$/i.test(text.trim().replace(/[\s。.!！?？~～]/g, ''))) {
+    // 私聊问「唱歌状态」就把链路摊开：接法 + 账号 + 最近收消息的时间（群里不答，免得刷屏）
+    // 只认这种明确问法：普通聊天里的「在吗」「状态」留给聊天插件，免得两边都回
+    if (!group && /^(唱歌状态|唱歌在线|点歌状态|点歌在线|\/sing状态|\/sing在线|\/singstatus)$/i.test(text.trim().replace(/[\s。.!！?？~～]/g, ''))) {
       await say(ev, statusText());
       return;
     }

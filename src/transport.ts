@@ -177,10 +177,8 @@ export class WsClient extends Base {
     if (this.stopped) return;
     let ws: WebSocket;
     try {
-      // Node 的全局 WebSocket 支持第二个参数带 headers（undici 实现）
-      ws = this.token
-        ? new WebSocket(this.url, { headers: { authorization: 'Bearer ' + this.token } } as any)
-        : new WebSocket(this.url);
+      // 全局 WebSocket 只认 URL + protocols，塞不了自定义头；token 走查询参数（NapCat / Lagrange 都认这个）
+      ws = new WebSocket(this.token ? withToken(this.url, this.token) : this.url);
     } catch (err) {
       this.log('连不上 ' + this.url + '：' + (err as Error).message);
       this.scheduleRetry();
@@ -227,6 +225,16 @@ interface Peer {
 }
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+function withToken(raw: string, token: string): string {
+  try {
+    const u = new URL(raw);
+    if (!u.searchParams.has('access_token')) u.searchParams.set('access_token', token);
+    return u.toString();
+  } catch {
+    return raw;
+  }
+}
 
 function encodeFrame(opcode: number, payload: Buffer): Buffer {
   const len = payload.length;
