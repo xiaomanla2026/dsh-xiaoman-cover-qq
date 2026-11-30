@@ -29,7 +29,7 @@
 | --- | --- |
 | DSH | 装了这个插件跑在 DSH 里 |
 | [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) | 真正干活的那个。它的 INSTALL.md 里的模型、显卡、SVC 桥一个都不能少 |
-| 任意 OneBot 11 实现（NapCat / Lagrange / LLOneBot / go-cqhttp） | 把 QQ 消息转成事件推过来；三种接法见第 2 步 |
+| 任意 OneBot 11 实现（NapCat / Lagrange / LLOneBot / go-cqhttp） | 把 QQ 消息转成事件推过来；三种接法见第 3 步 |
 | QQ 小号 | 建议专门给机器人用，别拿主号 |
 
 ## 装
@@ -38,9 +38,33 @@
 
 严格按 [dsh-xiaoman-sing 的 INSTALL.md](https://github.com/xiaomanla2026/dsh-xiaoman-sing/blob/main/INSTALL.md) 走完，直到在 DSH 侧栏「小满的歌」里能正常学一首歌。
 
-没有这一步，本插件收到点歌也只能回你「唱歌插件没在跑」。
+没有这一步，有人点歌时本插件只会回一句「还缺唱歌插件」并给出安装地址，不会唱歌。
 
-### 2. 让 QQ 端把事件推给本插件
+### 2. 装本插件
+
+```bash
+git clone https://github.com/xiaomanla2026/dsh-xiaoman-sing-qq.git D:/dsh-xiaoman-sing-qq
+cd D:/dsh-xiaoman-sing-qq
+npm install
+npm run build
+```
+
+然后在 DSH profile 的 `package.json` 里两处加上它：
+
+```json
+{
+  "dependencies": {
+    "dsh-xiaoman-sing-qq": "link:D:/dsh-xiaoman-sing-qq"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["dsh-xiaoman-sing-qq"]
+    }
+  }
+}
+```
+
+### 3. 让 QQ 端把事件推给本插件
 
 本插件不绑死 NapCat，任何**说 OneBot 11 协议**的 QQ 端都行（NapCat、Lagrange、LLOneBot、go-cqhttp 等）。三种接法任选一种，用 `mode` 切换：
 
@@ -87,30 +111,6 @@ go-cqhttp 的 HTTP 上报那种。对方「上报地址」填 `http://<本插件
 - 三种都只监听 `127.0.0.1`，别开公网。
 - `token` 三种接法通用；对方没设就留空。
 - 想知道现在用哪种、连没连上、登的哪个号，私聊发「唱歌状态」。
-
-### 3. 装本插件
-
-```bash
-git clone https://github.com/xiaomanla2026/dsh-xiaoman-sing-qq.git D:/dsh-xiaoman-sing-qq
-cd D:/dsh-xiaoman-sing-qq
-npm install
-npm run build
-```
-
-然后在 DSH profile 的 `package.json` 里两处加上它：
-
-```json
-{
-  "dependencies": {
-    "dsh-xiaoman-sing-qq": "link:D:/dsh-xiaoman-sing-qq"
-  },
-  "dsh": {
-    "profile": {
-      "bundles": ["dsh-xiaoman-sing-qq"]
-    }
-  }
-}
-```
 
 ### 4. 写设置
 
