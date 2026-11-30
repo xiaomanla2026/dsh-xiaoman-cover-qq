@@ -590,11 +590,16 @@ export function apply(ctx: HostContext): void {
 
   // 学歌是显卡独占的活：不同群同时点，串起来一首一首学，别一起抢显存
   let learning: Promise<void> = Promise.resolve();
+  let queued = 0;
   function queue(chat: string, fn: () => Promise<void>): void {
+    queued++;
     const task = learning
       .then(fn)
       .catch((err) => log('点歌出错：' + (err as Error).message))
-      .finally(() => busy.delete(chat));
+      .finally(() => {
+        queued--;
+        busy.delete(chat);
+      });
     learning = task.catch(() => {});
     busy.set(chat, task);
   }
@@ -649,6 +654,8 @@ export function apply(ctx: HostContext): void {
 
     const q = parseCommand(text, cfg.prefixes);
     if (!q) return;
+    // 学歌全局串行：别的群有歌在学时，先告诉他排上了，不然干等几分钟以为没收到
+    if (queued > 0) await say(ev, '排上队了，前面还有 ' + queued + ' 首在学，轮到我会说一声');
     queue(chat, () => searchAndAsk(ev, chat, q));
   }
 
