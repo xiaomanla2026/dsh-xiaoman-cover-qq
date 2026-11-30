@@ -62,6 +62,8 @@ export function parseCommand(text: string, prefixes: string[]): string | null {
   const body = t.startsWith('/') ? t.slice(1).trim() : t;
   if (!prefixes.some((p) => p && body.startsWith(p))) return null;
   const name = cleanName(body, prefixes);
+  // 「唱歌真好听」「唱歌好好听」这类闲聊别当点歌：前缀「唱」后面直接跟「歌」的，是动词不是歌名
+  if (body.startsWith('唱') && name.startsWith('歌')) return null;
   // 单字歌名太少，容易是「唱啊」这类闲聊
   if (name.length >= 2 && name.length <= 60) return name;
   return null;

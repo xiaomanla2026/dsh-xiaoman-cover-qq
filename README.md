@@ -4,6 +4,11 @@
 
 这是 [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) 的 QQ 层。分离、换声、修音全在主插件里跑；这边只负责收消息、调学歌、把音频发回去。
 
+> **两件套：这个插件不能单独用。**
+> 真正的分离、换声、修音在 [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) 里跑，这个插件只是 QQ 那一层。
+> 只装这个：有人点歌，它会回一句「还缺唱歌插件」并给出安装地址；不会唱歌。
+> 两个插件装在同一个 DSH 里，装完不用互相配置，点歌直接能用。
+
 ## 它怎么工作
 
 ```

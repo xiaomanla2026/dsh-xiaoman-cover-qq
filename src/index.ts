@@ -188,6 +188,7 @@ export function apply(ctx: HostContext): void {
   const busy = new Map<string, Promise<void>>();
   const cooling = new Map<string, number>();
   const pending = new Map<string, Pending>();
+  const failCool = new Map<string, number>();
   // 把「这个聊天正在等选版本」暴露给宿主 QQ 插件：它据此决定这句话交给点歌还是当普通聊天
   try {
     ctx.provide?.('dsh-xiaoman-sing-qq', {
@@ -293,13 +294,24 @@ export function apply(ctx: HostContext): void {
     return '在线：' + (state.nick || '未知') + '（' + state.selfId + '）' + since + last + (state.mode ? '，接法 ' + state.mode : '');
   }
 
+  const SING_REPO = 'https://github.com/xiaomanla2026/dsh-xiaoman-sing';
+  /** 主插件在不在：记下来给 /status 和引导文案用 */
+  let singSeen = false;
   const sing = (): SingService | null => {
     try {
-      return (ctx.get('dsh-xiaoman-sing') as SingService) ?? null;
+      const svc = (ctx.get('dsh-xiaoman-sing') as SingService) ?? null;
+      singSeen = !!svc;
+      return svc;
     } catch {
+      singSeen = false;
       return null;
     }
   };
+  /** 只装了 QQ 点歌、没装唱歌插件时：告诉他缺的是哪个、去哪装（光说「没在跑」等于没说） */
+  function guideInstall(): string {
+    return '还缺唱歌插件（dsh-xiaoman-sing，真正干活的那个）。\n'
+      + '装它：' + SING_REPO + ' —— 照它的 INSTALL.md 走完，点歌就能用，不用改这里的设置。';
+  }
 
   async function send(ev: any, message: unknown[]): Promise<void> {
     if (!bot) return;
@@ -458,6 +470,11 @@ export function apply(ctx: HostContext): void {
   }
 
   async function searchAndAsk(ev: any, chat: string, q: string): Promise<void> {
+    // 没学成的短冷却：别让一个人连着点同一首把显卡锁死
+    if (Date.now() - (failCool.get(q) ?? 0) < 5 * 60_000) {
+      await say(ev, '《' + q + '》刚才没学成，5 分钟后再试，别连着点');
+      return;
+    }
     const last = cooling.get(q) ?? 0;
     if (Date.now() - last < cfg.cooldownMin * 60_000) {
       await say(ev, '《' + q + '》刚唱过，等会儿再点');
@@ -465,7 +482,8 @@ export function apply(ctx: HostContext): void {
     }
     const svc = sing();
     if (!svc) {
-      await say(ev, '唱歌插件没在跑，先在 DSH 里打开「小满的歌」');
+      await say(ev, guideInstall());
+      boot('guide: 主插件 dsh-xiaoman-sing 没找到，已提示安装');
       return;
     }
     // 1) 已经会唱的直接放，不用再学一遍
@@ -511,7 +529,11 @@ export function apply(ctx: HostContext): void {
       return;
     }
     const list = good.slice(0, Math.min(cfg.candidateCount, good.length));
+    const old = pending.get(chat);
     pending.set(chat, { hits: list, query: q, at: Date.now() });
+    if (old && Date.now() - old.at < cfg.pickTimeoutMin * 60_000) {
+      await say(ev, '（之前《' + old.query + '》的候选作废了）');
+    }
     const lines = ['《' + q + '》找到 ' + list.length + ' 个版本，回数字选一个：'];
     list.forEach((h, i) => {
       const dur = Number(h.duration ?? 0);
@@ -532,7 +554,8 @@ export function apply(ctx: HostContext): void {
   async function learnFrom(ev: any, q: string, req: Record<string, unknown>, label: string, note: string): Promise<void> {
     const svc = sing();
     if (!svc) {
-      await say(ev, '唱歌插件没在跑，先在 DSH 里打开「小满的歌」');
+      await say(ev, guideInstall());
+      boot('guide: 主插件 dsh-xiaoman-sing 没找到，已提示安装');
       return;
     }
     await say(ev, note);
@@ -545,10 +568,12 @@ export function apply(ctx: HostContext): void {
     }
     const done = await waitJob(svc, String(job.id), 20 * 60_000);
     if (!done) {
+      failCool.set(q, Date.now());
       await say(ev, '学歌超时了，可能卡在某一步，去看一眼学歌设置');
       return;
     }
     if (done.state === 'failed') {
+      failCool.set(q, Date.now());
       await say(ev, '这首没学成：' + (done.reason ?? '原因不明'));
       return;
     }
@@ -563,10 +588,14 @@ export function apply(ctx: HostContext): void {
     cooling.set(q, Date.now());
   }
 
+  // 学歌是显卡独占的活：不同群同时点，串起来一首一首学，别一起抢显存
+  let learning: Promise<void> = Promise.resolve();
   function queue(chat: string, fn: () => Promise<void>): void {
-    const task = fn()
+    const task = learning
+      .then(fn)
       .catch((err) => log('点歌出错：' + (err as Error).message))
       .finally(() => busy.delete(chat));
+    learning = task.catch(() => {});
     busy.set(chat, task);
   }
 
@@ -591,6 +620,8 @@ export function apply(ctx: HostContext): void {
       return;
     }
     if (busy.has(chat)) {
+      // 只在有人点歌时回一句：学歌几分钟里群里随便说句话都回「还有一首在学」会被骂刷屏
+      if (!parseCommand(text, cfg.prefixes)) return;
       await say(ev, '还有一首在学，等它唱完');
       return;
     }
@@ -712,7 +743,7 @@ export function apply(ctx: HostContext): void {
       methods: ['GET'],
       requestBody: 'buffered',
       fetch: () => new Response(
-        JSON.stringify({ ...state, enable: cfg.enable, wsUrl: cfg.wsUrl, at: new Date().toISOString() }, null, 2),
+        JSON.stringify({ ...state, enable: cfg.enable, wsUrl: cfg.wsUrl, main: sing() !== null, at: new Date().toISOString() }, null, 2),
         { headers: { 'content-type': 'application/json; charset=utf-8' } },
       ),
     });
