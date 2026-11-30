@@ -4,7 +4,7 @@
  */
 import { createTransport, HostTransport, type Transport } from './transport';
 import { dataDir, load, type QqSettings } from './config';
-import { plainText, parseCommand } from './commands';
+import { plainText, parseCommand, naturalSong, wantsSong } from './commands';
 import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -189,6 +189,8 @@ export function apply(ctx: HostContext): void {
   const cooling = new Map<string, number>();
   const pending = new Map<string, Pending>();
   const failCool = new Map<string, number>();
+  /** 冷却期内已经重试过几次：0/1 = 还能再试一次，2 = 锁到冷却过期 */
+  const failTried = new Map<string, number>();
   // 把「这个聊天正在等选版本」暴露给宿主 QQ 插件：它据此决定这句话交给点歌还是当普通聊天
   try {
     ctx.provide?.('dsh-xiaoman-sing-qq', {
@@ -469,11 +471,21 @@ export function apply(ctx: HostContext): void {
     return null;
   }
 
+  /** 记一次失败：首次失败还能立刻重试一次，重试也失败就锁到冷却过期 */
+  function lockFail(q: string): void {
+    failCool.set(q, Date.now());
+    if ((failTried.get(q) ?? 0) >= 1) failTried.set(q, 2);
+    else failTried.delete(q);
+  }
+
   async function searchAndAsk(ev: any, chat: string, q: string): Promise<void> {
-    // 没学成的短冷却：别让一个人连着点同一首把显卡锁死
+    // 没学成后的冷却：允许立刻重试一次（刚修完东西想验一遍是常事），连着点才拦
     if (Date.now() - (failCool.get(q) ?? 0) < 5 * 60_000) {
-      await say(ev, '《' + q + '》刚才没学成，5 分钟后再试，别连着点');
-      return;
+      if ((failTried.get(q) ?? 0) >= 2) {
+        await say(ev, '《' + q + '》刚连着没成，等 5 分钟再点它');
+        return;
+      }
+      failTried.set(q, (failTried.get(q) ?? 0) + 1);
     }
     const last = cooling.get(q) ?? 0;
     if (Date.now() - last < cfg.cooldownMin * 60_000) {
@@ -498,6 +510,8 @@ export function apply(ctx: HostContext): void {
         await say(ev, '这首我会，直接唱《' + known.title + '》');
         await sendSong(ev, file, String(known.id), Number(known.durationSec ?? 0), known.title);
         cooling.set(q, Date.now());
+        failCool.delete(q);
+        failTried.delete(q);
         return;
       }
     }
@@ -568,12 +582,12 @@ export function apply(ctx: HostContext): void {
     }
     const done = await waitJob(svc, String(job.id), 20 * 60_000);
     if (!done) {
-      failCool.set(q, Date.now());
+      lockFail(q);
       await say(ev, '学歌超时了，可能卡在某一步，去看一眼学歌设置');
       return;
     }
     if (done.state === 'failed') {
-      failCool.set(q, Date.now());
+      lockFail(q);
       await say(ev, '这首没学成：' + (done.reason ?? '原因不明'));
       return;
     }
@@ -586,6 +600,8 @@ export function apply(ctx: HostContext): void {
     const song = songs.find((s) => String(s.id) === String(done.id));
     await sendSong(ev, file, String(done.id), Number(song?.durationSec ?? 0), String(done.title ?? label));
     cooling.set(q, Date.now());
+    failCool.delete(q);
+    failTried.delete(q);
   }
 
   // 学歌是显卡独占的活：不同群同时点，串起来一首一首学，别一起抢显存
@@ -626,7 +642,7 @@ export function apply(ctx: HostContext): void {
     }
     if (busy.has(chat)) {
       // 只在有人点歌时回一句：学歌几分钟里群里随便说句话都回「还有一首在学」会被骂刷屏
-      if (!parseCommand(text, cfg.prefixes)) return;
+      if (!parseCommand(text, cfg.prefixes) && !naturalSong(text)) return;
       await say(ev, '还有一首在学，等它唱完');
       return;
     }
@@ -652,8 +668,12 @@ export function apply(ctx: HostContext): void {
     }
     if (pick) pending.delete(chat);
 
-    const q = parseCommand(text, cfg.prefixes);
-    if (!q) return;
+    const q = parseCommand(text, cfg.prefixes) ?? naturalSong(text);
+    if (!q) {
+      // 想听歌但没说出歌名：给一句引导，别让聊天插件回「QQ 不能唱」
+      if (wantsSong(text)) await say(ev, '想听哪首？直接说「唱 歌名」，比如「唱 晴天」');
+      return;
+    }
     // 学歌全局串行：别的群有歌在学时，先告诉他排上了，不然干等几分钟以为没收到
     if (queued > 0) await say(ev, '排上队了，前面还有 ' + queued + ' 首在学，轮到我会说一声');
     queue(chat, () => searchAndAsk(ev, chat, q));

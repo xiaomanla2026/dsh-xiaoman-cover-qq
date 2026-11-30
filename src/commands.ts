@@ -68,3 +68,41 @@ export function parseCommand(text: string, prefixes: string[]): string | null {
   if (name.length >= 2 && name.length <= 60) return name;
   return null;
 }
+
+/** 歌名不像话的开头：这些基本是聊天里的动词/代词，不是歌名（「你唱得真好」「你唱这首歌」） */
+const NOT_NAME = /^(?:得|的|完|了|到|起|出|着|好|不|真|太|很|么|吗|呢|啊|吧|呀|嘛|啥|这|那|哪|每|几|首歌)/;
+
+/** 自然说法里的点歌：「我要听你唱 晴天」「想听你唱 晴天」「来一首 晴天」「点歌 晴天」 */
+const WANT_PATTERNS: RegExp[] = [
+  /^(?:我|俺)?(?:要|想|好想|特别想|超想|非常想)?(?:听)?(?:你|小满)?(?:给|帮|替)?(?:我)?(?:唱|翻唱)(?:一首|一曲|一个|个)?\s*(.+)$/,
+  /^(?:我|俺)?(?:要|想)?(?:点|来|要)(?:一首|一曲|一个|个)\s*(.+)$/,
+  /^点歌(?:一首|一曲|一个|个)?\s*(.+)$/,
+];
+
+/**
+ * 不用「唱」开头也能点歌：只认「我要听你唱 X / 来一首 X / 点歌 X」这几种说法。
+ * 判不准的（「你唱得真好」「你唱这首歌」）一律返回 null，别把闲聊当点歌。
+ */
+export function naturalSong(text: string): string | null {
+  const t = text.replace(/\u3000/g, ' ').trim();
+  if (!t || t.length > 80) return null;
+  for (const re of WANT_PATTERNS) {
+    const m = t.match(re);
+    if (!m) continue;
+    let name = stripTail(m[1]).replace(WRAP, '');
+    name = stripTail(name).replace(LEAD, '');
+    name = stripTail(name);
+    if (name.length < 2 || name.length > 60) continue;
+    if (name.startsWith('歌')) continue;
+    if (NOT_NAME.test(name)) continue;
+    return name;
+  }
+  return null;
+}
+
+/** 像是在问「想听歌」但没认出歌名：用来给一句引导，不让聊天插件说「QQ 不能唱」 */
+export function wantsSong(text: string): boolean {
+  const t = text.replace(/\u3000/g, ' ').trim();
+  if (!t || t.length > 80) return false;
+  return /(?:想听|要听|听你唱|给我唱|替你唱|来一首|点一首|点歌|唱一首|唱个|翻唱)/.test(t);
+}
