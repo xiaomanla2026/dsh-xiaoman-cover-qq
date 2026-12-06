@@ -78,6 +78,8 @@ function Panel() {
   const [groups, setGroups] = useState<string[]>([]);
   const [priv, setPriv] = useState(false);
   const [sendAs, setSendAs] = useState<'auto' | 'record' | 'file'>('auto');
+  const [ws, setWs] = useState('ws://127.0.0.1:12551');
+  const [mode, setMode] = useState<'ws-client' | 'ws-server' | 'http'>('ws-client');
   const [input, setInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState('');
@@ -90,6 +92,8 @@ function Panel() {
         setGroups(Array.isArray(d.allowGroups) ? d.allowGroups : []);
         setPriv(!!d.allowPrivate);
         setSendAs(d.sendAs === 'record' || d.sendAs === 'file' ? d.sendAs : 'auto');
+        if (typeof d.wsUrl === 'string' && d.wsUrl.trim()) setWs(d.wsUrl.trim());
+        if (d.mode === 'ws-server' || d.mode === 'http') setMode(d.mode);
       } catch {
         setBad(true);
         setNote('读不到设置（插件没加载？）');
@@ -126,7 +130,7 @@ function Panel() {
     setBad(false);
     setNote('');
     try {
-      const d = await api('POST', { allowGroups: groups, allowPrivate: priv, sendAs });
+      const d = await api('POST', { allowGroups: groups, allowPrivate: priv, sendAs, wsUrl: ws.trim(), mode });
       setGroups(Array.isArray(d?.settings?.allowGroups) ? d.settings.allowGroups : groups);
       setPriv(!!d?.settings?.allowPrivate);
       if (d?.settings?.sendAs) setSendAs(d.settings.sendAs);
@@ -184,6 +188,23 @@ function Panel() {
           <span>{priv ? '开着：私聊可以点歌' : '关着：只有上面那些群能点'}</span>
         </label>
       </div>
+
+      <details className="qq-card">
+        <summary><h3 style={{ display: 'inline' }}>连接 QQ 的方式（高级，一般不用改）</h3></summary>
+        <p className="qq-hint">
+          默认 ws://127.0.0.1:12551（NapCat）。接 Lagrange / go-cqhttp / SnowLuma 也填它们的 OneBot v11 地址；不确定就别动。
+        </p>
+        <div className="qq-row">
+          <select className="qq-input" value={mode} onChange={(e) => setMode(e.target.value as 'ws-client' | 'ws-server' | 'http')}>
+            <option value="ws-client">ws-client：我们去连它</option>
+            <option value="ws-server">ws-server：它来连我们</option>
+            <option value="http">http：它把事件 POST 过来</option>
+          </select>
+        </div>
+        <div className="qq-row" style={{ marginTop: 8 }}>
+          <input className="qq-input" value={ws} onChange={(e) => setWs(e.target.value)} placeholder="ws://127.0.0.1:12551" />
+        </div>
+      </details>
 
       <div className="qq-card">
         <h3>发出去的方式</h3>

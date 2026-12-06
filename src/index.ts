@@ -12,8 +12,7 @@ import { basename, join } from 'node:path';
 import { spawn } from 'node:child_process';
 
 /** 每次加载都往 dataDir/boot.log 写一行：插件到底有没有被 DSH 载进来，一眼就能看出来。 */
-const bootDir = process.env.DSH_XIAOMAN_SING_QQ_HOME
-  ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'dsh-xiaoman-sing-qq');
+const bootDir = dataDir;
 const bootFile = join(bootDir, 'boot.log');
 function boot(msg: string): void {
   try {
@@ -195,10 +194,13 @@ export function apply(ctx: HostContext): void {
   const failTried = new Map<string, number>();
   // 把「这个聊天正在等选版本」暴露给宿主 QQ 插件：它据此决定这句话交给点歌还是当普通聊天
   try {
-    ctx.provide?.('dsh-xiaoman-sing-qq', {
+    const waiters = {
       pending: (chat: string) => pending.has(chat),
       busy: (chat: string) => busy.has(chat),
-    });
+    };
+    ctx.provide?.('dsh-xiaoman-cover-qq', waiters);
+    // 旧名也留着：老宿主（和别的插件）还在按 dsh-xiaoman-sing-qq 找
+    ctx.provide?.('dsh-xiaoman-sing-qq', waiters);
   } catch {
     /* 不支持 provide 的宿主就算了，点歌照常 */
   }
@@ -876,7 +878,7 @@ export function apply(ctx: HostContext): void {
     });
     const view = () => {
       const s = load();
-      return { allowGroups: s.allowGroups, allowPrivate: s.allowPrivate, sendAs: s.sendAs };
+      return { allowGroups: s.allowGroups, allowPrivate: s.allowPrivate, sendAs: s.sendAs, wsUrl: s.wsUrl, mode: s.mode };
     };
     // 宿主 0.2.3 起有 requestRejection / admit：拿不到就拒绝，免得被别的网页写配置
     const denied = (req: Request): number | undefined => {
@@ -910,7 +912,9 @@ export function apply(ctx: HostContext): void {
         const sendAs = body.sendAs === 'record' || body.sendAs === 'file' || body.sendAs === 'auto'
           ? body.sendAs
           : cur.sendAs;
-        save(normalize({ ...cur, allowGroups: groups, allowPrivate: priv, sendAs }));
+        const wsUrl = typeof body.wsUrl === 'string' && body.wsUrl.trim() ? body.wsUrl.trim() : cur.wsUrl;
+        const mode = body.mode === 'ws-client' || body.mode === 'ws-server' || body.mode === 'http' ? body.mode : cur.mode;
+        save(normalize({ ...cur, allowGroups: groups, allowPrivate: priv, sendAs, wsUrl, mode }));
         return json({ ok: true, settings: view() });
       },
     });

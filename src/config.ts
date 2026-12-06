@@ -2,7 +2,7 @@
  * 插件设置：存在 <DSH_HOME>/dsh-xiaoman-sing-qq/settings.json。
  * 改完这个 json 要重启 DSH 生效（README 里有示例）。
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -72,9 +72,14 @@ export const DEFAULTS: QqSettings = {
   localDirs: [],
 };
 
+// 改名前装过的人配置在 dsh-xiaoman-sing-qq 下：旧目录存在就继续用，新装才落新名字
 export const dataDir =
   process.env.DSH_XIAOMAN_SING_QQ_HOME ??
-  join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'dsh-xiaoman-sing-qq');
+  (() => {
+    const base = process.env.DSH_HOME ?? join(homedir(), '.dsh');
+    const legacy = join(base, 'dsh-xiaoman-sing-qq');
+    return existsSync(legacy) ? legacy : join(base, 'dsh-xiaoman-cover-qq');
+  })();
 export const settingsFile = join(dataDir, 'settings.json');
 
 const str = (v: unknown, d: string) => (typeof v === 'string' && v.trim() ? v.trim() : d);

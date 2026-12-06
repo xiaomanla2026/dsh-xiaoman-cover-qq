@@ -208,6 +208,17 @@ go-cqhttp 的 HTTP 上报那种。对方「上报地址」填 `http://<本插件
 | `cooldownMin` | `30` | 同一首歌的冷却分钟 |
 | `atSender` | `true` | 回复时 @ 点歌的人 |
 
+## 联网与权限
+
+| 做什么 | 碰什么 |
+| --- | --- |
+| **本机网络** | 连你配的 OneBot 网关（默认 `ws://127.0.0.1:12551`，只连本机回环或你填的地址） |
+| **外网** | 基本没有；学歌和发歌都由主插件（dsh-xiaoman-cover）处理 |
+| **写** | `~/.dsh/dsh-xiaoman-sing-qq/`（settings.json、status.json、boot.log） |
+| **QQ** | 只在你填了群号/开了私聊后才收发；默认一个群都不接 |
+
+默认不接任何群、不开私聊，这是插件市场的安全要求。
+
 ## 限制
 
 - 只支持 OneBot 11；go-cqhttp 已经停更，推荐 NapCat 或 Lagrange。
