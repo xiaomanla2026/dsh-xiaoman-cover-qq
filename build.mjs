@@ -23,7 +23,7 @@ await build({
   external: ['react', 'react/jsx-runtime'],
   minify: true,
   // DSH 的动态 client 模块要求这个壳：id 必须是包名，factory 返回 module.exports
-  banner: { js: 'window.__ModuleLoader__.load({id:"dsh-xiaoman-sing-qq",factory:(require)=>{var module={exports:{}};var exports=module.exports;' },
+  banner: { js: 'window.__ModuleLoader__.load({id:"dsh-xiaoman-cover-qq",factory:(require)=>{var module={exports:{}};var exports=module.exports;' },
   footer: { js: 'return module.exports;}});' },
   define: { 'process.env.NODE_ENV': '"production"' },
 });

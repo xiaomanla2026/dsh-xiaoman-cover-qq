@@ -7,7 +7,7 @@
 
 import React, { useEffect, useState } from 'react';
 
-export const PANEL_ID = 'dsh-xiaoman-sing-qq';
+export const PANEL_ID = 'dsh-xiaoman-cover-qq';
 export const inject = ['slots'];
 
 interface ClientContext {
