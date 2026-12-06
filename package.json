@@ -1,0 +1,58 @@
+{
+  "name": "dsh-xiaoman-cover-qq",
+  "version": "0.1.0",
+  "description": "在 QQ 群里点歌：机器人调本机学唱，学完把翻唱成品发回群。走 OneBot 11（NapCat / Lagrange / go-cqhttp），支持「唱一首」「放歌」「学歌」等指令。",
+  "type": "module",
+  "license": "MIT",
+  "author": "xiaoman",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./client": "./lib/client.js"
+  },
+  "main": "./lib/index.js",
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "INSTALL.md"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "onebot",
+    "qq",
+    "karaoke",
+    "singing",
+    "ai-cover",
+    "voice-conversion"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "^18.3.5",
+    "esbuild": "0.28.2",
+    "react": "^18.3.1",
+    "typescript": "6.0.3"
+  },
+  "engines": {
+    "dsh": ">=0.2.0"
+  },
+  "homepage": "https://github.com/xiaomanla2026/dsh-xiaoman-sing-qq",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xiaomanla2026/dsh-xiaoman-sing-qq.git"
+  }
+}
