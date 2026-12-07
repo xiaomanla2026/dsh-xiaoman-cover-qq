@@ -199,8 +199,6 @@ export function apply(ctx: HostContext): void {
       busy: (chat: string) => busy.has(chat),
     };
     ctx.provide?.('dsh-xiaoman-cover-qq', waiters);
-    // 旧名也留着：老宿主（和别的插件）还在按 dsh-xiaoman-sing-qq 找
-    ctx.provide?.('dsh-xiaoman-sing-qq', waiters);
   } catch {
     /* 不支持 provide 的宿主就算了，点歌照常 */
   }

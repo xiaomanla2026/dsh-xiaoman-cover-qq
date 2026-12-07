@@ -50,9 +50,9 @@
   "engines": {
     "dsh": ">=0.2.0"
   },
-  "homepage": "https://github.com/xiaomanla2026/dsh-xiaoman-sing-qq",
+  "homepage": "https://github.com/xiaomanla2026/dsh-xiaoman-cover-qq",
   "repository": {
     "type": "git",
-    "url": "https://github.com/xiaomanla2026/dsh-xiaoman-sing-qq.git"
+    "url": "https://github.com/xiaomanla2026/dsh-xiaoman-cover-qq.git"
   }
 }
