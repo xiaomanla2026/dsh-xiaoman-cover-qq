@@ -2,10 +2,10 @@
 
 > 在 QQ 里点歌，在自己的电脑上唱，唱完把成品发回群里。
 
-这是 [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) 的 QQ 层。分离、换声、修音全在主插件里跑；这边只负责收消息、调学歌、把音频发回去。
+这是 [dsh-xiaoman-cover](https://github.com/xiaomanla2026/dsh-xiaoman-cover) 的 QQ 层。分离、换声、修音全在主插件里跑；这边只负责收消息、调学歌、把音频发回去。
 
 > **两件套：这个插件不能单独用。**
-> 真正的分离、换声、修音在 [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) 里跑，这个插件只是 QQ 那一层。
+> 真正的分离、换声、修音在 [dsh-xiaoman-cover](https://github.com/xiaomanla2026/dsh-xiaoman-cover) 里跑，这个插件只是 QQ 那一层。
 > 只装这个：有人点歌，它会回一句「还缺唱歌插件」并给出安装地址；不会唱歌。
 > 两个插件装在同一个 DSH 里，装完不用互相配置，点歌直接能用。
 
@@ -17,7 +17,7 @@
 本插件按这个顺序找：
   ① 歌库里有成品        → 直接发，不重学
   ② localDirs 里有原文件 → 用本地文件学（无损比 B 站好）
-  ③ 都没有              → 调 dsh-xiaoman-sing 搜 B 站
+  ③ 都没有              → 调 dsh-xiaoman-cover 搜 B 站
                           唯一命中 → 直接学
                           好几版   → 列出来（标题/作者/时长），
                                      回数字，或者回「周杰伦」「原唱」这类词去选
@@ -36,7 +36,7 @@
 | 需要什么 | 说明 |
 | --- | --- |
 | DSH | 装了这个插件跑在 DSH 里 |
-| [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) | 真正干活的那个。它的 INSTALL.md 里的模型、显卡、SVC 桥一个都不能少 |
+| [dsh-xiaoman-cover](https://github.com/xiaomanla2026/dsh-xiaoman-cover) | 真正干活的那个。它的 INSTALL.md 里的模型、显卡、SVC 桥一个都不能少 |
 | 任意 OneBot 11 实现（NapCat / Lagrange / LLOneBot / go-cqhttp） | 把 QQ 消息转成事件推过来；三种接法见第 3 步 |
 | QQ 小号 | 建议专门给机器人用，别拿主号 |
 
@@ -44,7 +44,7 @@
 
 ### 1. 先把唱歌那一套装好
 
-严格按 [dsh-xiaoman-sing 的 INSTALL.md](https://github.com/xiaomanla2026/dsh-xiaoman-sing/blob/main/INSTALL.md) 走完，直到在 DSH 侧栏「小满的歌」里能正常学一首歌。
+严格按 [dsh-xiaoman-cover 的 INSTALL.md](https://github.com/xiaomanla2026/dsh-xiaoman-cover/blob/main/INSTALL.md) 走完，直到在 DSH 侧栏「小满的歌」里能正常学一首歌。
 
 没有这一步，有人点歌时本插件只会回一句「还缺唱歌插件」并给出安装地址，不会唱歌。
 
@@ -57,7 +57,7 @@
 ```json
 {
   "dependencies": {
-    "dsh-xiaoman-cover-qq": "^0.1.6"
+    "dsh-xiaoman-cover-qq": "^0.1.1"
   },
   "dsh": {
     "profile": {
@@ -214,7 +214,7 @@ go-cqhttp 的 HTTP 上报那种。对方「上报地址」填 `http://<本插件
 | --- | --- |
 | **本机网络** | 连你配的 OneBot 网关（默认 `ws://127.0.0.1:12551`，只连本机回环或你填的地址） |
 | **外网** | 基本没有；学歌和发歌都由主插件（dsh-xiaoman-cover）处理 |
-| **写** | `~/.dsh/dsh-xiaoman-sing-qq/`（settings.json、status.json、boot.log） |
+| **写** | `~/.dsh/dsh-xiaoman-cover-qq/`（settings.json、status.json、boot.log） |
 | **QQ** | 只在你填了群号/开了私聊后才收发；默认一个群都不接 |
 
 默认不接任何群、不开私聊，这是插件市场的安全要求。
@@ -230,7 +230,7 @@ go-cqhttp 的 HTTP 上报那种。对方「上报地址」填 `http://<本插件
 
 ## 🐞 遇到问题
 
-到 [GitHub Issues](https://github.com/xiaomanla2026/dsh-xiaoman-cover-qq/issues) 提，写清主插件版本（`npm view dsh-xiaoman-sing version`）和报错原文。
+到 [GitHub Issues](https://github.com/xiaomanla2026/dsh-xiaoman-cover-qq/issues) 提，写清主插件版本（`npm view dsh-xiaoman-cover version`）和报错原文。
 
 ## 许可
 
