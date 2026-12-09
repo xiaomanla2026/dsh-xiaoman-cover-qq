@@ -1,6 +1,6 @@
 {
   "name": "dsh-xiaoman-cover-qq",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "在 QQ 群里点歌：机器人调本机学唱，学完把翻唱成品发回群。走 OneBot 11（NapCat / Lagrange / go-cqhttp），支持「唱一首」「放歌」「学歌」等指令。",
   "type": "module",
   "license": "MIT",

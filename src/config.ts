@@ -25,8 +25,10 @@ export interface QqSettings {
   prefixes: string[];
   /** 只在这些群里响应；空 = 所有群 */
   allowGroups: string[];
-  /** 私聊也能点 */
+  /** 私聊也能点（旧开关；新逻辑用 privateIds，保留只为兼容旧配置） */
   allowPrivate: boolean;
+  /** 允许私聊点歌的 QQ 号；空 = 谁私聊都不接 */
+  privateIds: string[];
   /** auto = 短的直接发语音、长的切段发语音；record = 一律切段发语音；file = 一律发整首文件 */
   sendAs: 'auto' | 'record' | 'file';
   /** 单条语音最长多少秒（QQ 语音上限大约 60 秒） */
@@ -60,6 +62,7 @@ export const DEFAULTS: QqSettings = {
   prefixes: ['唱', '点歌', '翻唱'],
   allowGroups: [],
   allowPrivate: false,
+  privateIds: [],
   sendAs: 'auto',
   maxRecordSec: 50,
   splitRecord: true,
@@ -105,6 +108,7 @@ export function normalize(raw: any): QqSettings {
     prefixes: list(raw?.prefixes, DEFAULTS.prefixes).map((p) => p.slice(0, 8)),
     allowGroups: list(raw?.allowGroups, DEFAULTS.allowGroups),
     allowPrivate: bool(raw?.allowPrivate, DEFAULTS.allowPrivate),
+    privateIds: list(raw?.privateIds, DEFAULTS.privateIds).filter((x) => /^\d{5,12}$/.test(x)),
     sendAs: sendAs === 'record' || sendAs === 'file' ? sendAs : DEFAULTS.sendAs,
     maxRecordSec: num(raw?.maxRecordSec, DEFAULTS.maxRecordSec, 10, 59),
     splitRecord: bool(raw?.splitRecord, DEFAULTS.splitRecord),

@@ -81,6 +81,8 @@ function Panel() {
   const [ws, setWs] = useState('ws://127.0.0.1:12551');
   const [mode, setMode] = useState<'ws-client' | 'ws-server' | 'http'>('ws-client');
   const [input, setInput] = useState('');
+  const [privIds, setPrivIds] = useState<string[]>([]);
+  const [pInput, setPInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState('');
   const [bad, setBad] = useState(false);
@@ -91,6 +93,7 @@ function Panel() {
         const d = await api('GET');
         setGroups(Array.isArray(d.allowGroups) ? d.allowGroups : []);
         setPriv(!!d.allowPrivate);
+        setPrivIds(Array.isArray(d.privateIds) ? d.privateIds : []);
         setSendAs(d.sendAs === 'record' || d.sendAs === 'file' ? d.sendAs : 'auto');
         if (typeof d.wsUrl === 'string' && d.wsUrl.trim()) setWs(d.wsUrl.trim());
         if (d.mode === 'ws-server' || d.mode === 'http') setMode(d.mode);
@@ -130,9 +133,10 @@ function Panel() {
     setBad(false);
     setNote('');
     try {
-      const d = await api('POST', { allowGroups: groups, allowPrivate: priv, sendAs, wsUrl: ws.trim(), mode });
+      const d = await api('POST', { allowGroups: groups, allowPrivate: priv, privateIds: privIds, sendAs, wsUrl: ws.trim(), mode });
       setGroups(Array.isArray(d?.settings?.allowGroups) ? d.settings.allowGroups : groups);
       setPriv(!!d?.settings?.allowPrivate);
+      if (Array.isArray(d?.settings?.privateIds)) setPrivIds(d.settings.privateIds);
       if (d?.settings?.sendAs) setSendAs(d.settings.sendAs);
       setNote('已保存。重启 DSH 后生效。');
     } catch {
@@ -181,12 +185,60 @@ function Panel() {
       </div>
 
       <div className="qq-card">
-        <h3>私聊也能点歌</h3>
-        <p className="qq-hint">关着的时候，私聊发「唱一首 XX」不会理；开着就接。默认关。</p>
-        <label className="qq-switch">
-          <input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} />
-          <span>{priv ? '开着：私聊可以点歌' : '关着：只有上面那些群能点'}</span>
-        </label>
+        <h3>允许私聊点歌的 QQ 号</h3>
+        <p className="qq-hint">填了哪个号，哪个号私聊发「唱一首 XX」才会被接。留空 = 谁私聊都不接（防陌生人拿你的机器人点歌）。</p>
+        {privIds.length > 0 ? (
+          <div className="qq-tags">
+            {privIds.map((id) => (
+              <span className="qq-tag" key={id}>
+                {id}
+                <button onClick={() => setPrivIds(privIds.filter((x) => x !== id))} title="删掉">×</button>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="qq-empty">还没有号——现在谁私聊都不会响应。</div>
+        )}
+        <div className="qq-row">
+          <input
+            className="qq-input"
+            placeholder="QQ 号，例如 81420226"
+            value={pInput}
+            onChange={(e) => setPInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                const v = pInput.trim();
+                if (/^\d{5,12}$/.test(v) && !privIds.includes(v)) {
+                  setPrivIds([...privIds, v]);
+                  setPInput('');
+                  setBad(false);
+                  setNote('');
+                } else {
+                  setBad(true);
+                  setNote('QQ 号是一串数字（5–12 位）');
+                }
+              }
+            }}
+            inputMode="numeric"
+          />
+          <button
+            className="qq-btn ghost"
+            onClick={() => {
+              const v = pInput.trim();
+              if (/^\d{5,12}$/.test(v) && !privIds.includes(v)) {
+                setPrivIds([...privIds, v]);
+                setPInput('');
+                setBad(false);
+                setNote('');
+              } else {
+                setBad(true);
+                setNote('QQ 号是一串数字（5–12 位）');
+              }
+            }}
+          >
+            添加
+          </button>
+        </div>
       </div>
 
       <details className="qq-card">

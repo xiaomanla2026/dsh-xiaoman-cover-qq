@@ -684,7 +684,8 @@ export function apply(ctx: HostContext): void {
     if (!user || user === '0') return;
     if (group) {
       if (!cfg.allowGroups.includes(group)) return;
-    } else if (!cfg.allowPrivate) {
+    } else if (!cfg.privateIds.includes(user)) {
+      // 私聊只认白名单：留空 = 谁私聊都不接（防止陌生人拿机器人点歌）
       return;
     }
     if (bot?.selfId && user === bot.selfId) return;
@@ -876,7 +877,7 @@ export function apply(ctx: HostContext): void {
     });
     const view = () => {
       const s = load();
-      return { allowGroups: s.allowGroups, allowPrivate: s.allowPrivate, sendAs: s.sendAs, wsUrl: s.wsUrl, mode: s.mode };
+      return { allowGroups: s.allowGroups, allowPrivate: s.allowPrivate, privateIds: s.privateIds, sendAs: s.sendAs, wsUrl: s.wsUrl, mode: s.mode };
     };
     // 宿主 0.2.3 起有 requestRejection / admit：拿不到就拒绝，免得被别的网页写配置
     const denied = (req: Request): number | undefined => {
@@ -907,12 +908,15 @@ export function apply(ctx: HostContext): void {
           ? body.allowGroups.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{5,12}$/.test(x))
           : cur.allowGroups;
         const priv = typeof body.allowPrivate === 'boolean' ? body.allowPrivate : cur.allowPrivate;
+        const privIds = Array.isArray(body.privateIds)
+          ? body.privateIds.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{5,12}$/.test(x))
+          : cur.privateIds;
         const sendAs = body.sendAs === 'record' || body.sendAs === 'file' || body.sendAs === 'auto'
           ? body.sendAs
           : cur.sendAs;
         const wsUrl = typeof body.wsUrl === 'string' && body.wsUrl.trim() ? body.wsUrl.trim() : cur.wsUrl;
         const mode = body.mode === 'ws-client' || body.mode === 'ws-server' || body.mode === 'http' ? body.mode : cur.mode;
-        save(normalize({ ...cur, allowGroups: groups, allowPrivate: priv, sendAs, wsUrl, mode }));
+        save(normalize({ ...cur, allowGroups: groups, allowPrivate: priv, privateIds: privIds, sendAs, wsUrl, mode }));
         return json({ ok: true, settings: view() });
       },
     });
