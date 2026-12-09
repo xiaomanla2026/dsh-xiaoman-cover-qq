@@ -48,11 +48,26 @@ interface Route {
   fetch: (request: Request) => Response | Promise<Response>;
 }
 
+/** 0.2.3 起宿主的 HTTP 入口：webServer.register（Node http 风格，auth 由宿主校验 peer） */
+type WsRegisterOpts = {
+  kind: 'exact' | 'prefix';
+  auth: 'required' | 'none';
+  path: string;
+  handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, peer?: { principal?: { kind?: string } }) => Promise<void> | void;
+};
+type WsService = { register(opts: WsRegisterOpts): () => void };
+
 interface HostContext {
   effect(fn: () => () => void, label?: string): unknown;
   get(name: string): unknown;
   provide?(name: string, value: unknown): unknown;
-  connection?: { fetch: { register(route: Route): () => void } };
+  connection?: {
+    fetch?: { register(route: Route): () => void };
+    /** 0.2.2 及以前：403/401 或 undefined（放行） */
+    requestRejection?: (request: Request) => number | undefined;
+    /** 0.2.3 起：{ peer } 或 { rejection } */
+    admit?: (request: Request) => { rejection?: number } | undefined;
+  };
 }
 
 /** 搜出多个版本后，在这个聊天里等对方回数字 */
@@ -851,76 +866,115 @@ export function apply(ctx: HostContext): void {
     };
   }, 'dsh-xiaoman-sing-qq: keep the qq status fresh');
 
+  // ---- HTTP 路由：0.2.2 及以前走 connection.fetch（Fetch 风格）；0.2.3+ 走 webServer（Node http 风格）。
+  // 0.2.3 的 connection 是 client-connection，没有 fetch 方法，硬调会炸，所以按可用性二选一。
+  const hostConn = ctx.get('connection') as HostContext['connection'] | undefined;
+  const webServer = ctx.get('webServer') as WsService | undefined;
+  const jsonOf = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  });
+  // 0.2.2 的准入：走宿主同一道闸（Host/Origin + 浏览器登录）。0.2.3 由宿主 auth:'required' + peer 负责。
+  const hostDenied = (request: Request): number | undefined => {
+    if (!hostConn) return 403;
+    try {
+      if (typeof hostConn.requestRejection === 'function') return hostConn.requestRejection(request) || undefined;
+      if (typeof hostConn.admit === 'function') return undefined;
+    } catch {
+      return 403;
+    }
+    return 403;
+  };
+  const route = (path: string, methods: string[], fetch: (request: Request) => Response | Promise<Response>) => {
+    if (hostConn?.fetch && typeof hostConn.fetch.register === 'function') {
+      return ctx.effect(() => hostConn.fetch!.register({
+        path, methods, requestBody: 'buffered',
+        fetch: async (request) => {
+          const denied = hostDenied(request);
+          if (denied) return jsonOf({ ok: false, error: 'unauthorized' }, denied);
+          try {
+            return await fetch(request);
+          } catch (err) {
+            return jsonOf({ ok: false, error: (err as Error).message }, 500);
+          }
+        },
+      }), `dsh-xiaoman-sing-qq ${path}`);
+    }
+    if (webServer && typeof webServer.register === 'function') {
+      return ctx.effect(() => webServer.register({
+        kind: 'exact',
+        auth: 'required',
+        path,
+        handler: async (nreq, nres, peer) => {
+          try {
+            if (peer?.principal?.kind && peer.principal.kind !== 'owner') {
+              nres.writeHead(403, { 'content-type': 'application/json' });
+              nres.end(JSON.stringify({ ok: false, error: 'unauthorized' }));
+              return;
+            }
+            const method = (nreq.method ?? 'GET').toUpperCase();
+            if (!methods.map((m) => m.toUpperCase()).includes(method)) {
+              nres.writeHead(405);
+              nres.end();
+              return;
+            }
+            const chunks: Buffer[] = [];
+            for await (const chunk of nreq) chunks.push(Buffer.from(chunk));
+            const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+            const origin = `http://${nreq.headers.host ?? '127.0.0.1'}`;
+            const request = new Request(`${origin}${nreq.url || path}`, {
+              method,
+              headers: Object.fromEntries(Object.entries(nreq.headers).filter(([, v]) => typeof v === 'string')) as Record<string, string>,
+              body: body && method !== 'GET' && method !== 'HEAD' ? body : undefined,
+            });
+            const response = await fetch(request);
+            const headers: Record<string, string> = {};
+            response.headers.forEach((value, key) => { headers[key] = value; });
+            nres.writeHead(response.status, headers);
+            nres.end(Buffer.from(await response.arrayBuffer()));
+          } catch (err) {
+            nres.writeHead(500, { 'content-type': 'application/json' });
+            nres.end(JSON.stringify({ ok: false, error: (err as Error).message }));
+          }
+        },
+      }), `dsh-xiaoman-sing-qq ${path}`);
+    }
+    console.warn(`[dsh-xiaoman-cover-qq] 宿主没有 connection/webServer 服务，路由 ${path} 未注册`);
+    return () => {};
+  };
+
   // 浏览器打开 http://127.0.0.1:<dsh>/api/dsh-xiaoman-sing-qq/status 就能看
-  ctx.effect(() => {
-    const conn = ctx.connection;
-    if (!conn) return () => {};
-    return conn.fetch.register({
-      path: '/api/dsh-xiaoman-sing-qq/status',
-      methods: ['GET'],
-      requestBody: 'buffered',
-      fetch: () => new Response(
-        JSON.stringify({ ...state, enable: cfg.enable, wsUrl: cfg.wsUrl, main: sing() !== null, at: new Date().toISOString() }, null, 2),
-        { headers: { 'content-type': 'application/json; charset=utf-8' } },
-      ),
-    });
-  }, 'dsh-xiaoman-sing-qq: GET /status');
+  route('/api/dsh-xiaoman-sing-qq/status', ['GET'], () => jsonOf({
+    ...state, enable: cfg.enable, wsUrl: cfg.wsUrl, main: sing() !== null, at: new Date().toISOString(),
+  }));
 
   // 设置页（侧栏「点歌设置」）：只放 allowGroups / allowPrivate 这两个最常改的，
   // 写盘后要重启 DSH 才生效。其它高级项（接法、冷却、切段）仍然手改 settings.json。
-  ctx.effect(() => {
-    const conn = ctx.connection as any;
-    if (!conn?.fetch) return () => {};
-    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
-      status,
-      headers: { 'content-type': 'application/json; charset=utf-8' },
-    });
+  route('/api/dsh-xiaoman-sing-qq/settings', ['GET', 'POST'], async (request) => {
+    const json = jsonOf;
     const view = () => {
       const s = load();
       return { allowGroups: s.allowGroups, allowPrivate: s.allowPrivate, privateIds: s.privateIds, sendAs: s.sendAs, wsUrl: s.wsUrl, mode: s.mode };
     };
-    // 宿主 0.2.3 起有 requestRejection / admit：拿不到就拒绝，免得被别的网页写配置
-    const denied = (req: Request): number | undefined => {
-      try {
-        const r = conn.requestRejection?.(req);
-        if (typeof r === 'number') return r;
-        if (typeof conn.admit === 'function') {
-          const a = conn.admit(req);
-          if (a && typeof a.rejection === 'number') return a.rejection;
-        }
-      } catch {
-        return 403;
-      }
-      return undefined;
-    };
-    return conn.fetch.register({
-      path: '/api/dsh-xiaoman-sing-qq/settings',
-      methods: ['GET', 'POST'],
-      requestBody: 'buffered',
-      fetch: async (request: Request) => {
-        const no = denied(request);
-        if (no) return json({ ok: false, error: 'unauthorized' }, no);
-        if (request.method === 'GET') return json(view());
-        let body: any = {};
-        try { body = await request.json(); } catch { /* 空 body 当没改 */ }
-        const cur = load();
-        const groups = Array.isArray(body.allowGroups)
-          ? body.allowGroups.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{5,12}$/.test(x))
-          : cur.allowGroups;
-        const priv = typeof body.allowPrivate === 'boolean' ? body.allowPrivate : cur.allowPrivate;
-        const privIds = Array.isArray(body.privateIds)
-          ? body.privateIds.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{5,12}$/.test(x))
-          : cur.privateIds;
-        const sendAs = body.sendAs === 'record' || body.sendAs === 'file' || body.sendAs === 'auto'
-          ? body.sendAs
-          : cur.sendAs;
-        const wsUrl = typeof body.wsUrl === 'string' && body.wsUrl.trim() ? body.wsUrl.trim() : cur.wsUrl;
-        const mode = body.mode === 'ws-client' || body.mode === 'ws-server' || body.mode === 'http' ? body.mode : cur.mode;
-        save(normalize({ ...cur, allowGroups: groups, allowPrivate: priv, privateIds: privIds, sendAs, wsUrl, mode }));
-        return json({ ok: true, settings: view() });
-      },
-    });
-  }, 'dsh-xiaoman-sing-qq: GET/POST /settings');
+    if (request.method === 'GET') return json(view());
+    let body: any = {};
+    try { body = await request.json(); } catch { /* 空 body 当没改 */ }
+    const cur = load();
+    const groups = Array.isArray(body.allowGroups)
+      ? body.allowGroups.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{5,12}$/.test(x))
+      : cur.allowGroups;
+    const priv = typeof body.allowPrivate === 'boolean' ? body.allowPrivate : cur.allowPrivate;
+    const privIds = Array.isArray(body.privateIds)
+      ? body.privateIds.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{5,12}$/.test(x))
+      : cur.privateIds;
+    const sendAs = body.sendAs === 'record' || body.sendAs === 'file' || body.sendAs === 'auto'
+      ? body.sendAs
+      : cur.sendAs;
+    const wsUrl = typeof body.wsUrl === 'string' && body.wsUrl.trim() ? body.wsUrl.trim() : cur.wsUrl;
+    const mode = body.mode === 'ws-client' || body.mode === 'ws-server' || body.mode === 'http' ? body.mode : cur.mode;
+    save(normalize({ ...cur, allowGroups: groups, allowPrivate: priv, privateIds: privIds, sendAs, wsUrl, mode }));
+    return json({ ok: true, settings: view() });
+  });
 
   log('加载好了，QQ 通道 mode=' + cfg.mode + ' → ' + (cfg.mode === 'ws-server' ? 'ws://' + cfg.listenHost + ':' + cfg.listenPort + '/' : cfg.mode === 'http' ? 'http://' + cfg.listenHost + ':' + cfg.listenPort + '/' : cfg.wsUrl));
 }
