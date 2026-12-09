@@ -232,6 +232,12 @@ go-cqhttp 的 HTTP 上报那种。对方「上报地址」填 `http://<本插件
 
 到 [GitHub Issues](https://github.com/xiaomanla2026/dsh-xiaoman-cover-qq/issues) 提，写清主插件版本（`npm view dsh-xiaoman-cover version`）和报错原文。
 
+## 更新记录
+
+- **0.1.4**（2026-12-09）：只补文档——把 0.1.3 的更新说明补进来，无功能变化。
+- **0.1.3**（2026-12-09）：支持 DSH 0.2.3。路由对两种宿主兼容（0.2.2 的 `connection.fetch` / 0.2.3 的 `webServer`）；修了在 0.2.3 上因 `connection` 没有 `fetch` 而加载报错的问题。
+- **0.1.2**（2026-12-09）：私聊白名单（`privateIds`），陌生人私聊不能再点歌。
+
 ## 许可
 
 MIT。主插件 fork 自 [luckui/dsh-singinglab](https://github.com/luckui/dsh-singinglab)。
