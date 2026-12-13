@@ -1,5 +1,5 @@
 /**
- * dsh-xiaoman-sing-qq 网页端：侧栏「点歌设置」。
+ * dsh-xiaoman-cover-qq 网页端：侧栏「点歌设置」。
  *
  * 只做两件事：谁能在哪个群点歌（allowGroups）、私聊能不能点（allowPrivate）。
  * 保存是写 settings.json，重启 DSH 生效——和其它设置项一个规矩。
@@ -15,7 +15,7 @@ interface ClientContext {
   effect(effect: () => () => void, label?: string): unknown;
 }
 
-const API = 'api/dsh-xiaoman-sing-qq/settings';
+const API = 'api/dsh-xiaoman-cover-qq/settings';
 
 const CSS = `
 .qq-panel { min-height: 100vh; height: 100vh; overflow-y: auto; box-sizing: border-box;
@@ -305,5 +305,5 @@ export function apply(ctx: ClientContext): void {
     style.textContent = CSS;
     document.head.appendChild(style);
     return () => { style.remove(); };
-  }, 'dsh-xiaoman-sing-qq: settings styles');
+  }, 'dsh-xiaoman-cover-qq: settings styles');
 }

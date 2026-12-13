@@ -1,5 +1,5 @@
 /**
- * 插件设置：存在 <DSH_HOME>/dsh-xiaoman-sing-qq/settings.json。
+ * 插件设置：存在 <DSH_HOME>/dsh-xiaoman-cover-qq/settings.json。
  * 改完这个 json 要重启 DSH 生效（README 里有示例）。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

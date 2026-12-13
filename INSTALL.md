@@ -4,13 +4,13 @@
 
 ## 0. 先确认主插件能用
 
-这个插件不是「点歌插件」，是「在 QQ 里点歌」的那一层。它自己不会分离、不会换声——那些活全在 [dsh-xiaoman-sing](https://github.com/xiaomanla2026/dsh-xiaoman-sing) 里。
+这个插件不是「点歌插件」，是「在 QQ 里点歌」的那一层。它自己不会分离、不会换声——那些活全在 [dsh-xiaoman-cover](https://github.com/xiaomanla2026/dsh-xiaoman-cover) 里。
 
 **要装两样**：
-1. `dsh-xiaoman-sing`——真正干活的（学歌、换声、训练）
+1. `dsh-xiaoman-cover`——真正干活的（学歌、换声、训练）
 2. `dsh-xiaoman-cover-qq`——本插件，QQ 那一层
 
-只装本插件、不装主插件：群里有人点歌，它会回「还缺唱歌插件 dsh-xiaoman-sing」并给出安装地址。不会报错，但也唱不出来。
+只装本插件、不装主插件：群里有人点歌，它会回「还缺唱歌插件 dsh-xiaoman-cover」并给出安装地址。不会报错，但也唱不出来。
 
 两个插件装在同一个 DSH profile 里即可，**不需要互相配置路径**。
 

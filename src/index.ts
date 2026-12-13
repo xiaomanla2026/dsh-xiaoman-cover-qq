@@ -1,6 +1,6 @@
 /**
  * 在 QQ 里点歌：收到「唱晴天」→ 搜出几个版本让人选 → 选好再学 → 学完切成短语音发回。
- * QQ 这一层只管搬运；分离、换声、修音全在 dsh-xiaoman-sing 里，两边靠进程内服务通信。
+ * QQ 这一层只管搬运；分离、换声、修音全在 dsh-xiaoman-cover 里，两边靠进程内服务通信。
  */
 import { createTransport, HostTransport, type Transport } from './transport';
 import { dataDir, load, normalize, save, type QqSettings } from './config';
@@ -217,7 +217,7 @@ export function apply(ctx: HostContext): void {
   } catch {
     /* 不支持 provide 的宿主就算了，点歌照常 */
   }
-  const log = (s: string) => console.log('[dsh-xiaoman-sing-qq] ' + s);
+  const log = (s: string) => console.log('[dsh-xiaoman-cover-qq] ' + s);
   let bot: Transport | null = null;
 
   boot('apply: enable=' + cfg.enable + ' mode=' + cfg.mode + ' wsUrl=' + cfg.wsUrl + ' listen=' + cfg.listenHost + ':' + cfg.listenPort + ' WebSocket=' + typeof WebSocket + ' ffmpeg=' + (cfg.ffmpegPath || '(PATH)'));
@@ -226,7 +226,7 @@ export function apply(ctx: HostContext): void {
    * QQ 通道的三档状态：ws 没连上 / ws 连上了但账号没登录 / 账号真在线。
    * 连上 ws 不等于能收消息——NapCat 在跑、QQ 账号掉线时 ws 照样通，光看连接会骗人，
    * 所以每次都要问 NapCat 一句「你是谁」（get_login_info），回得上来才算真在线。
-   * 状态写进 <dataDir>/status.json，也能从 GET /api/dsh-xiaoman-sing-qq/status 直接看（token 不进响应）。
+   * 状态写进 <dataDir>/status.json，也能从 GET /api/dsh-xiaoman-cover-qq/status 直接看（token 不进响应）。
    */
   const state = {
     mode: '' as string,
@@ -314,12 +314,12 @@ export function apply(ctx: HostContext): void {
       + (state.mode ? '，接法 ' + state.mode : '') + (singSeen ? '' : '、唱歌插件没找到');
   }
 
-  const SING_REPO = 'https://github.com/xiaomanla2026/dsh-xiaoman-sing';
+  const SING_REPO = 'https://github.com/xiaomanla2026/dsh-xiaoman-cover';
   /** 主插件在不在：记下来给 /status 和引导文案用 */
   let singSeen = false;
   const sing = (): SingService | null => {
     try {
-      const svc = (ctx.get('dsh-xiaoman-sing') as SingService) ?? null;
+      const svc = ((ctx.get('dsh-xiaoman-cover') ?? ctx.get('dsh-xiaoman-sing')) as SingService | undefined) ?? null;
       singSeen = !!svc;
       return svc;
     } catch {
@@ -329,7 +329,7 @@ export function apply(ctx: HostContext): void {
   };
   /** 只装了 QQ 点歌、没装唱歌插件时：告诉他缺的是哪个、去哪装（光说「没在跑」等于没说） */
   function guideInstall(): string {
-    return '还缺唱歌插件（dsh-xiaoman-sing，真正干活的那个）。\n'
+    return '还缺唱歌插件（dsh-xiaoman-cover，真正干活的那个）。\n'
       + '装它：' + SING_REPO + ' —— 照它的 INSTALL.md 走完，点歌就能用，不用改这里的设置。';
   }
 
@@ -353,19 +353,42 @@ export function apply(ctx: HostContext): void {
     }
   }
 
-  async function sendFile(ev: any, file: string, title: string): Promise<void> {
-    const seg = { type: 'file', data: { file: fileUri(file), name: String(title).replace(badName, '_').slice(0, 40) + '.mp3' } };
+  /** 歌库无损成品（flac/wav）发 QQ 前先转 mp3：语音条和文件都按 mp3 走；只转临时文件，不碰歌库 */
+  async function qqAudioFile(file: string): Promise<{ path: string; cleanup: () => void }> {
+    if (!/\.(flac|wav|aiff?|ape)$/i.test(file)) return { path: file, cleanup: () => {} };
+    const dir = join(dataDir, 'tmp');
+    mkdirSync(dir, { recursive: true });
+    const out = join(dir, `qq-send-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.mp3`);
     try {
+      await run(cfg.ffmpegPath || 'ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', file, '-c:a', 'libmp3lame', '-b:a', '320k', out]);
+      return { path: out, cleanup: () => { try { rmSync(out, { force: true }); } catch { /* ignore */ } } };
+    } catch (e) {
+      log('无损转 mp3 失败，直接发原文件：' + (e as Error).message);
+      return { path: file, cleanup: () => {} };
+    }
+  }
+
+  async function sendFile(ev: any, file: string, title: string): Promise<void> {
+    const { path, cleanup } = await qqAudioFile(file);
+    try {
+      const seg = { type: 'file', data: { file: fileUri(path), name: String(title).replace(badName, '_').slice(0, 40) + '.mp3' } };
       await send(ev, [...atSeg(ev), seg]);
     } catch (err) {
       log('发文件失败：' + (err as Error).message);
       await say(ev, '唱好了，但发不出去：' + (err as Error).message);
+    } finally {
+      cleanup();
     }
   }
 
   async function sendRecord(ev: any, file: string, withAt: boolean): Promise<void> {
-    const seg = { type: 'record', data: { file: fileUri(file) } };
-    await send(ev, [...(withAt ? atSeg(ev) : []), seg]);
+    const { path, cleanup } = await qqAudioFile(file);
+    try {
+      const seg = { type: 'record', data: { file: fileUri(path) } };
+      await send(ev, [...(withAt ? atSeg(ev) : []), seg]);
+    } finally {
+      cleanup();
+    }
   }
 
   function run(cmd: string, args: string[], timeoutMs = 180_000): Promise<void> {
@@ -538,7 +561,7 @@ export function apply(ctx: HostContext): void {
     const svc = sing();
     if (!svc) {
       await say(ev, guideInstall());
-      boot('guide: 主插件 dsh-xiaoman-sing 没找到，已提示安装');
+      boot('guide: 主插件 dsh-xiaoman-cover 没找到，已提示安装');
       return;
     }
     // 1) 已经会唱的直接放，不用再学一遍
@@ -617,7 +640,7 @@ export function apply(ctx: HostContext): void {
     const svc = sing();
     if (!svc) {
       await say(ev, guideInstall());
-      boot('guide: 主插件 dsh-xiaoman-sing 没找到，已提示安装');
+      boot('guide: 主插件 dsh-xiaoman-cover 没找到，已提示安装');
       return;
     }
     await say(ev, note);
@@ -853,7 +876,7 @@ export function apply(ctx: HostContext): void {
       bot?.stop();
       bot = null;
     };
-  }, 'dsh-xiaoman-sing-qq');
+  }, 'dsh-xiaoman-cover-qq');
 
   // 每隔半分钟问一次 NapCat 账号还在不在：掉线时 ws 不会断，只有主动问才知道
   ctx.effect(() => {
@@ -864,7 +887,7 @@ export function apply(ctx: HostContext): void {
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, 'dsh-xiaoman-sing-qq: keep the qq status fresh');
+  }, 'dsh-xiaoman-cover-qq: keep the qq status fresh');
 
   // ---- HTTP 路由：0.2.2 及以前走 connection.fetch（Fetch 风格）；0.2.3+ 走 webServer（Node http 风格）。
   // 0.2.3 的 connection 是 client-connection，没有 fetch 方法，硬调会炸，所以按可用性二选一。
@@ -898,7 +921,7 @@ export function apply(ctx: HostContext): void {
             return jsonOf({ ok: false, error: (err as Error).message }, 500);
           }
         },
-      }), `dsh-xiaoman-sing-qq ${path}`);
+      }), `dsh-xiaoman-cover-qq ${path}`);
     }
     if (webServer && typeof webServer.register === 'function') {
       return ctx.effect(() => webServer.register({
@@ -937,20 +960,20 @@ export function apply(ctx: HostContext): void {
             nres.end(JSON.stringify({ ok: false, error: (err as Error).message }));
           }
         },
-      }), `dsh-xiaoman-sing-qq ${path}`);
+      }), `dsh-xiaoman-cover-qq ${path}`);
     }
     console.warn(`[dsh-xiaoman-cover-qq] 宿主没有 connection/webServer 服务，路由 ${path} 未注册`);
     return () => {};
   };
 
-  // 浏览器打开 http://127.0.0.1:<dsh>/api/dsh-xiaoman-sing-qq/status 就能看
-  route('/api/dsh-xiaoman-sing-qq/status', ['GET'], () => jsonOf({
+  // 浏览器打开 http://127.0.0.1:<dsh>/api/dsh-xiaoman-cover-qq/status 就能看
+  route('/api/dsh-xiaoman-cover-qq/status', ['GET'], () => jsonOf({
     ...state, enable: cfg.enable, wsUrl: cfg.wsUrl, main: sing() !== null, at: new Date().toISOString(),
   }));
 
   // 设置页（侧栏「点歌设置」）：只放 allowGroups / allowPrivate 这两个最常改的，
   // 写盘后要重启 DSH 才生效。其它高级项（接法、冷却、切段）仍然手改 settings.json。
-  route('/api/dsh-xiaoman-sing-qq/settings', ['GET', 'POST'], async (request) => {
+  route('/api/dsh-xiaoman-cover-qq/settings', ['GET', 'POST'], async (request) => {
     const json = jsonOf;
     const view = () => {
       const s = load();
