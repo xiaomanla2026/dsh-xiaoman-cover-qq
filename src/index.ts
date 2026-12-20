@@ -27,7 +27,21 @@ export const name = 'dsh-xiaoman-cover-qq';
 /** 要一条自己的 HTTP 路由，让 QQ 到底在不在线能被浏览器直接看到 */
 export const inject = ['connection'];
 
-interface VideoHit { bvid?: string; title?: string; author?: string; duration?: number }
+// 2026-12-20 参数同步：主插件 search() 给的是 up / durationSec（B 站接口字段），旧字段 author / duration 只作兼容兜底
+interface VideoHit { bvid?: string; title?: string; up?: string; durationSec?: number; author?: string; duration?: number; page?: number }
+interface SingParams {
+  ready?: boolean;
+  recipe?: { id?: string; name?: string; steps?: string[] };
+  harmonyMix?: number;
+  accompanimentMix?: number;
+  pitchEngine?: string;
+  separatorEngine?: string;
+  lyricsEngine?: string;
+  voice?: string | null;
+  voiceName?: string | null;
+}
+const hitUp = (h: VideoHit): string => String(h.up ?? h.author ?? '');
+const hitDur = (h: VideoHit): number => Number(h.durationSec ?? h.duration ?? 0);
 interface Job { id: string; title: string; state: string; reason?: string; progress?: number; label?: string }
 interface SongSummary { id: string; title: string; artist?: string; who?: string; durationSec: number; kind?: 'cover' | 'original' }
 
@@ -39,6 +53,8 @@ interface SingService {
   songs(): Promise<SongSummary[]>;
   songFile(id: string): Promise<string | null>;
   originalFile(id: string): Promise<string | null>;
+  /** 2026-12-20：主插件 0.4.3 起提供，读软件当前生效的配方/混音/音高/音色参数 */
+  params?(): Promise<SingParams | null>;
 }
 
 interface Route {
@@ -327,6 +343,21 @@ export function apply(ctx: HostContext): void {
       return null;
     }
   };
+  /** 读软件当前生效的参数（配方/步骤、混音、音高、音色）；主插件不支持就返回 null，不影响点歌 */
+  async function readSingParams(): Promise<SingParams | null> {
+    const svc = sing();
+    if (!svc?.params) return null;
+    try { return await svc.params(); } catch { return null; }
+  }
+  function paramsLine(p: SingParams | null): string {
+    if (!p) return '';
+    const steps = p.recipe?.steps?.length ? `（${p.recipe.steps.length} 步）` : '';
+    const voice = p.voiceName || p.voice || '默认音色';
+    const fmt = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? String(Math.round(n * 100) / 100) : '—');
+    return '软件当前参数：' + (p.recipe?.name || '默认配方') + steps + ' · 音色 ' + voice
+      + ' · 和声 ' + fmt(p.harmonyMix) + ' / 伴奏 ' + fmt(p.accompanimentMix)
+      + ' · 音高 ' + String(p.pitchEngine || '—').toUpperCase() + ' · 分离 ' + String(p.separatorEngine || '—').toUpperCase();
+  }
   /** 只装了 QQ 点歌、没装唱歌插件时：告诉他缺的是哪个、去哪装（光说「没在跑」等于没说） */
   function guideInstall(): string {
     return '还缺唱歌插件（dsh-xiaoman-cover，真正干活的那个）。\n'
@@ -621,8 +652,8 @@ export function apply(ctx: HostContext): void {
     }
     const lines = ['《' + q + '》找到 ' + list.length + ' 个版本，回数字选一个：'];
     list.forEach((h, i) => {
-      const dur = Number(h.duration ?? 0);
-      lines.push((i + 1) + '. ' + String(h.title ?? '') + '（' + String(h.author ?? '') + (dur ? ' · ' + fmt(dur) : '') + '）');
+      const dur = hitDur(h);
+      lines.push((i + 1) + '. ' + String(h.title ?? '') + '（' + hitUp(h) + (dur ? ' · ' + fmt(dur) : '') + '）');
     });
     lines.push('0. 都不学');
     await say(ev, lines.join('\n'));
@@ -631,7 +662,7 @@ export function apply(ctx: HostContext): void {
 
   async function learnAndSend(ev: any, q: string, hit: VideoHit): Promise<void> {
     const title = String(hit.title ?? q);
-    await learnFrom(ev, q, { bvid: hit.bvid, title, artist: hit.author ?? '' }, title,
+    await learnFrom(ev, q, { bvid: hit.bvid, title, artist: hitUp(hit), page: hit.page || 1 }, title,
       '好，学这个：《' + title + '》，大概几分钟，学完直接发群里');
   }
 
@@ -733,7 +764,8 @@ export function apply(ctx: HostContext): void {
     // 私聊问「唱歌状态」就把链路摊开：接法 + 账号 + 最近收消息的时间（群里不答，免得刷屏）
     // 只认这种明确问法：普通聊天里的「在吗」「状态」留给聊天插件，免得两边都回
     if (!group && /^(唱歌状态|唱歌在线|点歌状态|点歌在线|\/sing状态|\/sing在线|\/singstatus)$/i.test(text.trim().replace(/[\s。.!！?？~～]/g, ''))) {
-      await say(ev, statusText());
+      const pl = paramsLine(await readSingParams());
+      await say(ev, statusText() + (pl ? '\n' + pl : ''));
       return;
     }
     if (busy.has(chat)) {
@@ -967,8 +999,9 @@ export function apply(ctx: HostContext): void {
   };
 
   // 浏览器打开 http://127.0.0.1:<dsh>/api/dsh-xiaoman-cover-qq/status 就能看
-  route('/api/dsh-xiaoman-cover-qq/status', ['GET'], () => jsonOf({
+  route('/api/dsh-xiaoman-cover-qq/status', ['GET'], async () => jsonOf({
     ...state, enable: cfg.enable, wsUrl: cfg.wsUrl, main: sing() !== null, at: new Date().toISOString(),
+    params: await readSingParams(),
   }));
 
   // 设置页（侧栏「点歌设置」）：只放 allowGroups / allowPrivate 这两个最常改的，
