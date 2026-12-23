@@ -42,7 +42,7 @@ interface SingParams {
 }
 const hitUp = (h: VideoHit): string => String(h.up ?? h.author ?? '');
 const hitDur = (h: VideoHit): number => Number(h.durationSec ?? h.duration ?? 0);
-interface Job { id: string; title: string; state: string; reason?: string; progress?: number; label?: string }
+interface Job { id: string; title: string; state: string; reason?: string; progress?: number; label?: string; warning?: string }
 interface SongSummary { id: string; title: string; artist?: string; who?: string; durationSec: number; kind?: 'cover' | 'original' }
 
 interface SingService {
@@ -675,9 +675,22 @@ export function apply(ctx: HostContext): void {
       return;
     }
     await say(ev, note);
+    // 2026-12-24：把「谁点的歌」随任务带给主插件（job.origin）→ 桌面版主页提示是哪个 QQ 群/私聊递交的任务、要翻唱哪首歌
+    const sender = (ev && typeof ev.sender === 'object' && ev.sender) || {};
+    const origin: Record<string, string> = { via: 'qq' };
+    if (ev?.message_type === 'group') {
+      const gid = String(ev.group_id ?? '').trim();
+      if (gid) origin.groupId = gid;
+      const gname = String(ev.group_name ?? ev.groupName ?? '').trim();
+      if (gname) origin.groupName = gname.slice(0, 80);
+    }
+    const uid = String(ev?.user_id ?? '').trim();
+    if (uid) origin.userId = uid;
+    const nick = String(sender.card || sender.nickname || '').trim();
+    if (nick) origin.nick = nick.slice(0, 80);
     let job: Job;
     try {
-      job = await svc.learn({ ...req, autoplay: false });
+      job = await svc.learn({ ...req, autoplay: false, origin });
     } catch (err) {
       await say(ev, '开始学歌失败：' + (err as Error).message);
       return;
@@ -724,6 +737,12 @@ export function apply(ctx: HostContext): void {
     }
     const songs = await svc.songs().catch(() => [] as SongSummary[]);
     const song = songs.find((s) => String(s.id) === String(done.id));
+    // 2026-12-23：新版主插件会给 job.warning（多人/双人合唱拆不干净等）或在 label 末尾带「（注意：…）」（如换声失败、成品是原唱）；点歌人要能看到这条提示
+    const warnNote = String(done.warning ?? '').trim()
+      || ((done.label ?? '').includes('注意：')
+        ? String(done.label).split('注意：').slice(1).join('注意：').replace(/[）)]\s*$/, '').trim()
+        : '');
+    if (warnNote) await say(ev, '《' + String(done.title ?? label) + '》学完了，但要注意：' + warnNote);
     await sendSong(ev, file, String(done.id), Number(song?.durationSec ?? 0), String(done.title ?? label));
     cooling.set(q, Date.now());
     failCool.delete(q);
