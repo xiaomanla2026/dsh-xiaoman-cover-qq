@@ -234,6 +234,14 @@ go-cqhttp 的 HTTP 上报那种。对方「上报地址」填 `http://<本插件
 
 到 [GitHub Issues](https://github.com/xiaomanla2026/dsh-xiaoman-cover-qq/issues) 提，写清主插件版本（`npm view dsh-xiaoman-cover version`）和报错原文。
 
+## 升级须知（0.4.5）
+
+- 要配合「小满的歌」0.4.4 使用：DSH 插件页把主插件 `dsh-xiaoman-cover` 更新到 0.4.4，本插件 `dsh-xiaoman-cover-qq` 更新到 0.4.5。
+- 0.4.5 起调软件接口会带 QQ 接入凭据（`x-xiaoman-client: qq` + `x-xiaoman-token`）。更新后第一次用，打开软件 **更多 → 接入记录**，把「QQ 点歌」点「允许」；不点会被软件拦下并留痕。
+- 旧版 0.4.4 不带凭据，在 0.4.4 主插件 + 新软件上会被拒（403），所以三个点歌插件要一起更新到 0.4.5。
+- 设置（允许的群、私聊 QQ、发送方式）还在 `~/.dsh/dsh-xiaoman-sing-qq/settings.json`，升级不会丢。
+- Windows 桌面版 0.4.4 换了新安装器：先卸载旧版「小满的歌」再手动装新包（别点旧版的「立即更新」）；数据在 `%USERPROFILE%\.dsh\dsh-xiaoman-cover` 不动。
+
 ## 更新记录
 
 - **0.4.5（2026-12-24，点歌插件线）**：① 调软件时带 **QQ 接入凭据**（`x-xiaoman-client: qq` + `x-xiaoman-token`，读自软件数据目录 `access.json`；没被批准会被软件拦下并留痕）；② 任务带**来源 origin**（QQ 群名、群号、点歌人昵称、QQ 号，私聊带私聊来源），软件主页会显示「QQ 群「…」递交的任务 · 要翻唱《…》」+ 只读工作流，软件「更多 → 接入记录」也能按来源看到每次点歌；③ 保持：本地无损优先（`localDirs`）、多版本先列候选让点歌人挑编号（`candidateCount` / `pickTimeoutMin`）、语音条/文件发送方式；④ 设置页「点歌设置」在 DSH 侧栏（允许点歌的群、允许私聊点歌的 QQ 号、连接 QQ 的方式、发出去的方式），保存后重启 DSH 生效。
