@@ -258,4 +258,4 @@ go-cqhttp 的 HTTP 上报那种。对方「上报地址」填 `http://<本插件
 
 ## 许可
 
-MIT。主插件 fork 自 [luckui/dsh-singinglab](https://github.com/luckui/dsh-singinglab)。
+PolyForm Noncommercial License 1.0.0（非商业）+ **NO CLAUDE 附加条款**（与「小满的歌」桌面软件、DSH 主插件一致；英文全文见仓库 LICENSE 末尾）。允许个人学习、研究、爱好、非营利组织免费使用、修改、再分发；不允许商业用途或收费分发；不向 Anthropic / Claude 等 Excluded Party 授予许可，不得用于训练或开发此类模型。主插件 fork 自 [luckui/dsh-singinglab](https://github.com/luckui/dsh-singinglab)（MIT），保留上游署名。
